@@ -10,6 +10,7 @@
     "generate:check": "node scripts/generate-worker-sites.mjs --check",
     "test:cart-failures": "node tests/local-cart-failure-smoke.mjs",
     "test:layer3": "node --test tests/layer3-alerts.test.mjs",
+    "test:checkout-replay": "node --test tests/checkout-completion-replay.test.mjs",
     "test:light": "cross-env MONITOR_SUITE=light playwright test",
     "test:full": "cross-env MONITOR_SUITE=full playwright test",
     "test:layer2-config": "node --test tests/ad-discovery.test.mjs tests/ad-bundle-builder.test.mjs tests/ad-option-visibility.test.mjs tests/layer2-config.test.mjs tests/layer2-aggregate.test.mjs tests/layer2-batch-policy.test.mjs tests/layer2-checkout-assert.test.mjs tests/layer2-gate.test.mjs tests/layer2-direct-add.test.mjs tests/image-health.test.mjs",

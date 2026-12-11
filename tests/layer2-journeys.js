@@ -12,13 +12,17 @@ const {
   ensureAvailable,
 } = require('./monitor-fixture');
 
-/* Shopify's checkout prints both the list total and the payable total. This
-   reads the amount next to "Pay now", which is what the shopper is charged.
-   Returns null when the checkout has no such label, so a wording change
-   degrades to the looser whole-page check rather than inventing a failure. */
-function payableFromCheckout(checkoutText, compactMarker) {
-  const markerPattern = String(compactMarker).replace(/[.*+?^${}()|[\]\\]/g, (match) => `\\${match}`);
-  return String(checkoutText).match(new RegExp(`Paynow${markerPattern}([0-9.]+)`, 'i'))?.[1] ?? null;
+function checkoutAmount(text, marker) {
+  const clean = String(text).replace(/,/g, '');
+  const currency = String(marker).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const money = `${currency}\\s*(\\d+\\.\\d{2})(?![\\d.])`;
+  const payable = clean.match(new RegExp(`\\bPay\\s*now\\s*${money}`, 'i'));
+  // Shopify may expose the list total before the currency code and the
+  // discounted total after it. Read the latter when both are present.
+  const summary = clean.match(new RegExp(
+    `\\bTotal\\s*(?:\\d+\\s*items?\\s*)?(?:${currency}\\s*\\d+\\.\\d{2}\\s*)?(?:MYR|SGD|TWD)?\\s*${money}`, 'i',
+  ));
+  return payable?.[1] ?? summary?.[1] ?? null;
 }
 
 /* Lines the cart itself calls a gift: priced at nothing, or carrying one of the
@@ -103,19 +107,20 @@ async function assertHeaderCartCount(page, expectedCount) {
   } catch (_) { /* outside a running test */ }
 }
 
-async function addNormalV3(page, site) {
+async function addNormalV3(page, site, { checkHeader = true } = {}) {
   const fixture = site.fixtures.normalV3;
   const add = await ensureAvailable(
     page,
     site.baseUrl,
     fixture.handle,
-    '[data-apgo-cc-add]:visible, [data-apgo-cc-buybar-add]:visible, form[action*="/cart/add"] button[name="add"]:visible'
+    '[data-apgo-cc-add]:visible, [data-apgo-cc-buybar-add]:visible, form[action*="/cart/add"] button[name="add"]:visible',
+    { variantId: fixture.expectedVariantId },
   );
   await clickCartAdd(page, add, { expectedVariantId: fixture.expectedVariantId });
   const cart = await cartJson(page);
   const item = cart.items.find((entry) => Number(entry.variant_id) === Number(fixture.expectedVariantId));
   expect(item, `normal V3 should add variant ${fixture.expectedVariantId}`).toBeTruthy();
-  await assertHeaderCartCount(page, cart.item_count);
+  if (checkHeader) await assertHeaderCartCount(page, cart.item_count);
   return cart;
 }
 
@@ -282,18 +287,43 @@ async function verifyCartBasics(page, site) {
   return cart;
 }
 
+async function assertCheckoutTotal(body, market, expectedCart, { timeout = 30_000, intervals = [500, 1_000, 2_000] } = {}) {
+  const amount = (Number(expectedCart.total_price) / 100).toFixed(2);
+  const compactMarker = String(market.priceMarker || '').replace(/\s/g, '');
+  let actual;
+  // Checkout hydrates the amounts after the shell and the line descriptions.
+  // Give the real total time to render and stabilize, even if it first differs.
+  try {
+    await expect.poll(async () => {
+      const text = await body.innerText({ timeout: 2_000 }).catch(() => '');
+      actual = checkoutAmount(text, compactMarker);
+      return actual;
+    }, { timeout, intervals }).toBe(amount);
+  } catch (error) {
+    if (actual == null) {
+      throw new Error(`CHECKOUT_TOTAL_UNAVAILABLE: no readable ${compactMarker} total after ${timeout / 1_000} seconds`, { cause: error });
+    }
+    throw new Error(`CHECKOUT_TOTAL_MISMATCH: cart ${compactMarker}${amount}, checkout ${compactMarker}${actual}`, { cause: error });
+  }
+}
+
 async function enterCheckout(page, site, market, expectedCart) {
   const checkout = page.locator('button[name="checkout"]:visible, a[href*="/checkout"]:visible').first();
   await expect(checkout).toBeVisible();
-  await Promise.all([
-    page.waitForURL(/checkout|checkouts/i, { timeout: 60_000 }),
-    checkout.click(),
-  ]);
+  try {
+    await Promise.all([
+      page.waitForURL(isCheckoutPath, { timeout: 60_000 }),
+      checkout.click(),
+    ]);
+  } catch (error) {
+    throw new Error('CHECKOUT_NOT_REACHED: clicking Checkout did not open the Shopify checkout', { cause: error });
+  }
   expect(new RegExp(site.expected.checkoutHostPattern, 'i').test(new URL(page.url()).hostname)).toBe(true);
-  await expect(page.locator('body')).toContainText(market.priceMarker);
+  await assertNoAccessChallenge(page, 'checkout rendering');
   const body = page.locator('body');
-  await expect(body).toContainText(new RegExp(site.expected.checkoutSummaryPattern, 'i'));
+  await expect(body).toContainText(new RegExp(site.expected.checkoutSummaryPattern, 'i'), { timeout: 30_000 });
   const expectedItems = expectedCart.items.filter((entry) => entry.quantity > 0);
+  await assertCheckoutTotal(body, market, expectedCart);
   for (const item of expectedItems) {
     await expect(page.locator('body')).toContainText(item.product_title);
     if (item.variant_title && item.variant_title !== 'Default Title') {
@@ -308,10 +338,6 @@ async function enterCheckout(page, site, market, expectedCart) {
       }, { message: `checkout must expose quantity ${quantity} for ${item.product_title}` }).toBeGreaterThan(0);
     }
   }
-  const checkoutText = (await body.innerText()).replace(/[\s,]/g, '');
-  const amount = (Number(expectedCart.total_price) / 100).toFixed(2);
-  const compactMarker = String(market.priceMarker || '').replace(/\s/g, '');
-  expect(checkoutText, `checkout must show exact cart total ${compactMarker}${amount}`).toContain(`${compactMarker}${amount}`);
 
   /* The free gift is an automatic discount, not a zero-priced variant. The cart
      page renders the line as RM0.00 with the list price struck through, but
@@ -334,14 +360,11 @@ async function enterCheckout(page, site, market, expectedCart) {
     expect(listValue, 'a cart holding a gift must be discounted below its list value')
       .toBeGreaterThan(Number(expectedCart.total_price));
   }
-  // "Pay now <total>" is the amount actually charged. The whole-page check above
-  // can be satisfied by a list total the shopper never pays, so when checkout
-  // exposes the payable line, require it to equal the cart total exactly.
-  const payable = payableFromCheckout(checkoutText, compactMarker);
-  if (payable) {
-    expect(payable, `checkout must charge exactly ${compactMarker}${amount}, not ${compactMarker}${payable}`).toBe(amount);
-  }
   // Stop at the summary. Never fill contact, shipping or payment fields.
+}
+
+function isCheckoutPath(url) {
+  return /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?checkouts?(?:\/|$)/i.test(url.pathname);
 }
 
 async function buyNormalV3(page, site) {
@@ -350,7 +373,8 @@ async function buyNormalV3(page, site) {
     page,
     site.baseUrl,
     fixture.handle,
-    '[data-apgo-cc-buy-now]:visible, [data-apgo-cc-buybar-checkout]:visible, [data-apgo-buy-now]:visible'
+    '[data-apgo-cc-buy-now]:visible, [data-apgo-cc-buybar-checkout]:visible, [data-apgo-buy-now]:visible',
+    { variantId: fixture.expectedVariantId },
   );
   const before = await cartJson(page);
   await clickCartAdd(page, buy, { expectedVariantId: fixture.expectedVariantId });
@@ -370,7 +394,9 @@ async function clearAfterCheckout(page, site) {
 
 module.exports = {
   moneyMinor,
-  payableFromCheckout,
+  checkoutAmount,
+  assertCheckoutTotal,
+  isCheckoutPath,
   giftLinesOf,
   prepareMarket,
   assertHomepage,

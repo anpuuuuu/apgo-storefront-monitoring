@@ -364,13 +364,15 @@ async function navigateToCart(page, baseUrl, { settleMs = 1_500 } = {}) {
   throw new Error(`Could not reach cart after AIOD navigation settled: ${lastError?.message || page.url()}`);
 }
 
-async function ensureAvailable(page, baseUrl, handle, selector) {
+async function ensureAvailable(page, baseUrl, handle, selector, { variantId } = {}) {
   const target = siteUrl(baseUrl, `/products/${encodeURIComponent(handle)}`);
+  const productUrl = new URL(target);
+  if (variantId) productUrl.searchParams.set('variant', String(variantId));
   const waits = [0, 5_000, 15_000, 45_000];
   let response;
   for (const wait of waits) {
     if (wait) await page.waitForTimeout(wait);
-    response = await page.goto(target, { waitUntil: 'domcontentloaded' });
+    response = await page.goto(productUrl.href, { waitUntil: 'domcontentloaded' });
     if (response?.status() !== 429) break;
   }
   await assertNoAccessChallenge(page, `product ${handle} rendering`);
