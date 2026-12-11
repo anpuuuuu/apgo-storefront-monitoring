@@ -1,0 +1,49 @@
+name: APGO MY core shopping journey
+
+on:
+  schedule:
+    - cron: '13,43 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apgo-my-core-shopping
+  cancel-in-progress: false
+
+jobs:
+  observe:
+    if: github.event_name != 'schedule' || vars.MONITOR_SCHEDULE_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-core-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - run: npx playwright install --with-deps chromium
+      - name: Check product, cart and checkout in a fresh mobile browser
+        env:
+          MONITOR_SITE: apgo-my
+          MONITOR_MARKET: MY
+          MONITOR_DEVICE: android-chromium
+          MONITOR_SUITE: core
+          MONITOR_JOURNEY: core-shopping
+          MONITOR_SPEC: tests/core-shopping-watch.spec.js
+          MONITOR_RETRY_DELAY_SECONDS: '60'
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node scripts/run-layer2-journey.mjs
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: core-shopping-result-${{ github.run_id }}
+          path: artifacts/layer2-result.json
+          retention-days: 7
+          if-no-files-found: ignore

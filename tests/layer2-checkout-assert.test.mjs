@@ -2,38 +2,73 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
-const { payableFromCheckout, giftLinesOf } = createRequire(import.meta.url)('./layer2-journeys.js');
+const { assertCheckoutTotal, checkoutAmount, giftLinesOf, isCheckoutPath } = createRequire(import.meta.url)('./layer2-journeys.js');
 
 /* Captured verbatim from run 35483291509 (2026-09-20 02:10 UTC), the journey
-   that failed five days running on the old FREE/0.00 text check. Whitespace and
-   commas are stripped exactly as enterCheckout does. */
-const REAL_CHECKOUT = 'SkiptocontentNavigatetoOnlineStoreOrdersummaryTotalpriceRM395.00DiscountedpriceRM257.00'
-  + 'APGO.MYCheckoutContactSigninEmailUsedforyourorderconfirmationandcartremindersDeliveryCountry/Region'
-  + 'MalaysiaSingaporePostcodeCityState/territoryJohorShippingmethodEnteryourshippingaddresstoview'
-  + 'availableshippingmethodsPaymentAlltransactionsaresecureandencrypted'
-  + 'OrdersummaryOrdersummaryTotal11itemsRM395.00MYRRM257.00FinalizeorderPaynowRM257.00SubmitRefundpolicy';
+   that failed five days running on the old FREE/0.00 text check. */
+const REAL_CHECKOUT = 'Order summary\nTotal price RM395.00\nDiscounted price RM257.00'
+  + '\nOrder summary\nTotal 11 items\nRM395.00 MYR RM257.00\nFinalize order\nPay now RM257.00\nSubmit';
 
-test('payableFromCheckout reads what the shopper is charged, not the list total', () => {
+test('checkoutAmount reads what the shopper is charged, not the list total', () => {
   // The page shows RM395.00 and RM257.00; only the second is payable.
-  assert.equal(payableFromCheckout(REAL_CHECKOUT, 'RM'), '257.00');
+  assert.equal(checkoutAmount(REAL_CHECKOUT, 'RM'), '257.00');
 
   // A letter currency marker must not be excluded: the original bug was a
   // [^A-Za-z] class that could never match "PaynowRM257.00".
-  assert.equal(payableFromCheckout('FinalizeorderPaynowRM99.00Submit', 'RM'), '99.00');
+  assert.equal(checkoutAmount('Finalize order\nPay now RM99.00\nSubmit', 'RM'), '99.00');
   // A regex-special marker must be escaped, not interpreted.
-  assert.equal(payableFromCheckout('PaynowS$120.50Submit', 'S$'), '120.50');
-  assert.equal(payableFromCheckout('PaynowS$120.50Submit', '$'), null, 'the wrong marker must not half-match');
+  assert.equal(checkoutAmount('Pay now S$120.50', 'S$'), '120.50');
+  assert.equal(checkoutAmount('Pay now S$120.50', '$'), null, 'the wrong marker must not half-match');
 
-  // No such label: fall back to the looser whole-page check rather than fail.
-  assert.equal(payableFromCheckout('OrdersummaryTotalRM257.00', 'RM'), null);
-  assert.equal(payableFromCheckout('', 'RM'), null);
+  assert.equal(checkoutAmount('Order summary\nTotal\nRM257.00', 'RM'), '257.00');
+  assert.equal(checkoutAmount('', 'RM'), null);
 });
 
 test('a checkout that charges the list price instead of the discounted total is caught', () => {
-  const overcharged = REAL_CHECKOUT.replace('PaynowRM257.00', 'PaynowRM395.00');
-  assert.equal(payableFromCheckout(overcharged, 'RM'), '395.00');
+  const overcharged = REAL_CHECKOUT.replace('Pay now RM257.00', 'Pay now RM395.00');
+  assert.equal(checkoutAmount(overcharged, 'RM'), '395.00');
   // enterCheckout compares this against the cart total (257.00) and fails.
-  assert.notEqual(payableFromCheckout(overcharged, 'RM'), '257.00');
+  assert.notEqual(checkoutAmount(overcharged, 'RM'), '257.00');
+});
+
+test('the three incident pages exposed a checkout shell without a total', () => {
+  for (const count of [1, 2, 3]) {
+    const shell = `Payment\nLoading payment...\nOrder summary\nTotal ${count} items\nFinalize order\nPay now\nSubmit`;
+    assert.equal(checkoutAmount(shell, 'RM'), null);
+  }
+});
+
+test('checkout total comes from the charge or labeled total, not a subtotal or line-item price', () => {
+  assert.equal(checkoutAmount('Subtotal\nRM 65.00\nPay now', 'RM'), null);
+  assert.equal(checkoutAmount('Total price RM395.00 Discounted price RM257.00', 'RM'), null);
+  assert.equal(checkoutAmount('Total 11 items\nRM395.00 MYR RM257.00', 'RM'), '257.00');
+  assert.equal(checkoutAmount('Total\nMYR\nRM65.00\nPay now\nRM88.00', 'RM'), '88.00');
+  assert.equal(checkoutAmount('Pay now\nS$ 1,120.50', 'S$'), '1120.50');
+});
+
+test('checkout total waits for hydration and distinguishes a missing amount from a mismatch', async () => {
+  const shell = 'Payment\nLoading payment...\nOrder summary\nTotal 1 item\nPay now';
+  const options = { timeout: 500, intervals: [5, 10] };
+  const verify = (read) => assertCheckoutTotal({ innerText: read }, { priceMarker: 'RM' }, { total_price: 6500 }, options);
+  const frames = [shell, 'Pay now RM88.00', 'Pay now RM65.00'];
+  await verify(async () => frames.shift());
+  let reads = 0;
+  await verify(async () => {
+    if (!reads++) throw new Error('body was replaced during checkout hydration');
+    return 'Pay now RM65.00';
+  });
+  await assert.rejects(verify(async () => shell), /CHECKOUT_TOTAL_UNAVAILABLE/);
+  await assert.rejects(verify(async () => 'Total RM65.00\nPay now RM88.00'),
+    /CHECKOUT_TOTAL_MISMATCH: cart RM65\.00, checkout RM88\.00/);
+});
+
+test('a cart redirect or product URL containing checkout does not satisfy checkout navigation', () => {
+  for (const path of ['/cart?return_to=/checkout', '/products/checkout-promo', '/checkout-status']) {
+    assert.equal(isCheckoutPath(new URL(path, 'https://example.com')), false);
+  }
+  for (const path of ['/checkout', '/checkouts/cn/session/en-my', '/en-my/checkout']) {
+    assert.equal(isCheckoutPath(new URL(path, 'https://example.com')), true);
+  }
 });
 
 test('giftLinesOf finds zero-priced lines and lines tagged by the promotion apps', () => {

@@ -51,6 +51,12 @@ APGO MY · 店铺可能有问题｜要你马上处理
 
 ## Layer 2
 
+### 固定購物流程（觀察模式）
+
+`core-shopping-watch.yml` 每 30 分鐘獨立跑 APGO MY 的 Android 瀏覽器旅程：首頁 → 固定商品和規格 → 加一件 → 購物車 → Shopify Checkout 摘要。它不依賴 GA4、廣告頁清單或 Theme repo 的 checkout。結果保留在 Actions；觀察期間不寫正式心跳、不發 Telegram。測試不填聯絡資料、不付款、不建立訂單。運費規則由現有 Cart API 探測獨立覆蓋。詳見 [12 月結帳審計與回放](docs/CHECKOUT-AUDIT-20261211.md)。
+
+### 廣告及發版回歸
+
 配置集中在 `config/sites.json`。每天通过 WIF 只读 GA4 最近 3 天的付费 Landing Page，去除 UTM 后合并并优先选择有 ATC/Checkout 的页面，最多检查 10 个；GA4/Auth 失败明确报告 `AD_DISCOVERY_FAILED`。
 
 永久下架且预期返回 404 的商品可以登记在 `adDiscovery.retiredLandingPaths`，只精确排除指定路径，不会放宽其他页面的 404 判断。退休日及以前的 GA4 历史数据不再把 Layer 2 判红；退休日之后若该路径重新出现付费 session，则每日任务会单独静默提醒检查广告目的地，但不会让浏览器批次假失败。
