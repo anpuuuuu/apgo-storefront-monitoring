@@ -1,5 +1,6 @@
 import { STORE, buildAlert, localTime } from '../workers/alert-format.mjs';
 
+import { freshCheckout } from '../workers/shopify-completion.mjs';
 import { propertyMinuteNow } from './ga4-anomaly-lib.mjs';
 
 export function reportDateForEvening(nowMs, timeZone) {
@@ -84,36 +85,47 @@ export function formatLayer1ProbeSummary(probes) {
    when the day was clean, yellow when something deserves a look tomorrow.
    It used to ring every evening, which is exactly how a phone learns to be
    ignored. */
-export function eveningSummaryAlert({ label, reportDate, cutoffLabel, counts, orders, health, completionState, abandoned, layer1Probes, timeZone, nowMs = Date.now() }) {
+export function eveningSummaryAlert({ label, reportDate, cutoffLabel, counts, orders, health, completionState, shopify, abandoned, layer1Probes, timeZone, nowMs = Date.now() }) {
   const checkout = Number(counts.begin_checkout || 0);
   const purchase = Number(counts.purchase || 0);
   const completion = checkout > 0 ? purchase / checkout : Number.NaN;
   const failedParts = health.layers.filter((row) => row.status === 'failed').map((row) => PART_NAMES[row.layer] || row.layer);
   const latePart = health.layers.filter((row) => row.status === 'delayed').map((row) => PART_NAMES[row.layer] || row.layer);
+  const fresh = freshCheckout(shopify, nowMs);
+  const late = shopify && !fresh;
+  const inconclusive = fresh && shopify.status === 'unknown';
+  const shopifyLine = !shopify ? '' : late ? 'Shopify 结账数据已延迟，GA4 作为备用。'
+    : !Number.isFinite(shopify.starts) ? 'Shopify 最近两小时数据不完整，暂时无法判断。'
+      : `Shopify ${localTime(shopify.end - 7_200_000, timeZone)} 至 ${localTime(shopify.end, timeZone)}：进入结账 ${shopify.starts}，完成 ${shopify.completed}，工作阶段完成率 ${percent(shopify.rate ?? NaN)}。`
+        + (shopify.status === 'unknown' ? '证据不足，暂时无法判断。'
+          : shopify.status === 'abnormal' && !shopify.active ? '偏低，等待复查。' : '');
+  if (shopify?.active) completionState = { ...shopify, status: fresh ? shopify.status : 'unknown' };
   const lastCheck = Date.parse(completionState?.checkedAt);
   const pending = completionState?.active && (completionState.status === 'unknown'
     || !Number.isFinite(lastCheck) || nowMs - lastCheck > 90 * 60_000);
-  const healthy = health.monitoringOperational && health.checksPassing && !completionState?.active;
+  const healthy = health.monitoringOperational && health.checksPassing && !completionState?.active && !late && !inconclusive && shopify?.status !== 'abnormal';
   const store = !health.checksPassing
     ? '有检查没通过'
     : completionState?.active
-      ? pending ? '结账完成率待确认' : '付款完成率偏低还在持续'
-      : !health.monitoringOperational ? '店铺正常，部分监控晚了' : STORE.fine;
+      ? pending ? '结账完成率待确认' : '结账完成率偏低还在持续'
+      : late ? 'Shopify 结账数据延迟' : inconclusive ? '结账完成率暂无法判断' : shopify?.status === 'abnormal' ? '结账完成率待复查'
+        : !health.monitoringOperational ? '店铺正常，部分监控晚了' : STORE.fine;
   const day = `${reportDate.slice(4, 6)}/${reportDate.slice(6, 8)}`;
   return buildAlert({
     level: healthy ? 'ok' : 'watch',
     title: `今天的店铺总结（${day}）`,
     site: label,
     store,
-    action: healthy ? '不用处理' : '明天有空看一下',
+    action: healthy || (inconclusive && health.monitoringOperational && health.checksPassing && !completionState?.active) ? '不用处理' : '明天有空看一下',
     lines: [
       `订单：今天 ${orders.count} 单${Number.isFinite(orders.lastAt) ? `，最后一单 ${localTime(orders.lastAt, timeZone)}` : ''}。`,
-      `购买：进结账 ${checkout} 次、付款成功 ${purchase} 次，完成率 ${percent(completion)}（GA4 的数据算到 ${cutoffLabel}）。`,
+      shopifyLine,
+      `GA4 今天截至 ${cutoffLabel}：开始结账 ${checkout} 次、购买 ${purchase} 次，事件完成率 ${percent(completion)}。`,
       formatAbandonedCount(abandoned, cutoffLabel),
       formatLayer1ProbeSummary(layer1Probes),
-      `监控：${health.monitoringOperational ? '都在正常运行' : `${latePart.join('、') || '部分'}晚了`}；检查：${health.checksPassing ? '全部通过' : `没通过的有 ${failedParts.join('、') || '（读不到是哪一项）'}`}。`,
+      `监控：${late ? 'Shopify 报表晚了' : health.monitoringOperational ? '都在正常运行' : `${latePart.join('、') || '部分'}晚了`}；检查：${health.checksPassing ? '全部通过' : `没通过的有 ${failedParts.join('、') || '（读不到是哪一项）'}`}。`,
       pending ? '上次结账完成率偏低，目前证据不足，尚未确认恢复。'
-        : completionState?.active ? '「付款完成率偏低」的提醒还在持续。' : '',
+        : completionState?.active ? '「结账完成率偏低」的提醒还在持续。' : '',
     ],
     atMs: nowMs,
     timeZone,

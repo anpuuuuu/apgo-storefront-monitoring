@@ -4,6 +4,7 @@ import { corsHeaders, digestBrowserErrors, receiveError } from './errors.mjs';
 import { bearerToken, secretMatches } from './security.mjs';
 import { runScheduledUptime } from './uptime.mjs';
 import { receiveOrderEvent, runOrderHeartbeat } from './orders.mjs';
+import { runShopifyMonitor } from './shopify-monitor.mjs';
 import { receiveCheckoutHours } from './shopify-checkout-hours.mjs';
 import { runAbandonedObservation } from './shopify-abandoned.mjs';
 
@@ -92,7 +93,11 @@ export default {
     }
     ctx.waitUntil((async () => {
       const result = await runScheduledUptime(env, controller.scheduledTime);
-      if (!result.duplicate) await digestBrowserErrors(env);
+      if (!result.duplicate) {
+        try { await runShopifyMonitor(env); }
+        catch { console.error(JSON.stringify({ event: 'shopify_checkout_check_failed' })); }
+        await digestBrowserErrors(env);
+      }
       // Order heartbeat every 10 minutes for sites that push order events.
       // Its own try/catch: a bad state row must not stop Layer 1 samples or
       // Layer 3 digests.

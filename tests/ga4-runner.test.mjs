@@ -248,3 +248,33 @@ test('a stalled frontier cannot consume unsettled slots, even after many retries
   await f.run();
   assert.deepEqual(f.outputs.at(-1).batch.judged, [stamp(latest - half), stamp(latest)]);
 });
+
+test('fresh Shopify evidence owns the completion rule without blocking GA4 monitoring or building a second alert streak', async t => {
+  const f = fixture(t);
+  const now = Date.now();
+  f.state['apgo-my:shopify:checkout-completion'] = { status: 'normal', scheduledAt: new Date(now - 60_000).toISOString() };
+  f.state[incident] = { active: false };
+  f.purchases = 0;
+  await f.run();
+  assert.equal(f.state[incident].detail.primary, 'shopify');
+  assert.equal(f.state[incident].consecutive, 0);
+  assert.equal(f.state[key('last')].checkoutCompletion.abnormal, true);
+  assert.equal(f.state[key('cursor')].windowStartMs, latest);
+  assert.equal(f.messages.length, 0);
+});
+
+test('a stale inactive Shopify reading lets GA4 resume, but unresolved Shopify incidents prevent a false recovery', async t => {
+  const f = fixture(t);
+  f.state['apgo-my:shopify:checkout-completion'] = { active: true, status: 'unknown', scheduledAt: new Date(Date.now() - 3 * half).toISOString() };
+  await f.run();
+  assert.equal(f.state[incident].active, true);
+  assert.equal(f.state[incident].status, 'unknown');
+  assert.equal(f.messages.length, 0);
+  f.state['apgo-my:shopify:checkout-completion'].active = false;
+  f.state[incident].windowStartMs -= half;
+  f.state[incident].windowKey = 'earlier';
+  f.state[key('cursor')].windowStartMs -= half;
+  await f.run();
+  assert.equal(f.state[incident].active, false);
+  assert.equal(f.messages.length, 1);
+});

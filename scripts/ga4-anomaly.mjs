@@ -37,6 +37,7 @@ import {
   topScreensForEvent,
   watchVerdictLine,
 } from './ga4-anomaly-lib.mjs';
+import { shopifyPrimary } from '../workers/shopify-completion.mjs';
 import { investigate } from './investigator.mjs';
 
 const validateOnly = process.env.VALIDATE_GA4 === 'true';
@@ -177,6 +178,14 @@ async function updateRule(rule, abnormal, detail, ruleWindow, historical, ruleMo
   const key = `ga4:realtime:${rule}`;
   const previous = states.get(key) || await getState(key) || { consecutive: 0, active: false, lastAlertedAt: 0 };
   const now = Date.now();
+  if (rule === 'checkout_completion_drop' && shopifyPrimary(shopify, now)) {
+    // Keep GA4 diagnostics, but never build an alert streak behind Shopify
+    // or issue an all-clear against unresolved Shopify evidence.
+    if (!previous.active || shopify.active || shopify.status === 'abnormal') {
+      abnormal = null;
+      detail = { ...detail, primary: 'shopify' };
+    }
+  }
   if (previous.active && detail.pendingRecovery) abnormal = null;
   const { next, confirmed, recovered } = nextRuleState(previous, abnormal, now, ruleSettings, ruleWindow, { historical });
   if (next.duplicate) return { rule, window: ruleWindow.key, duplicate: true, recorded: false };
@@ -275,8 +284,8 @@ if (truncated || malformed) {
   process.exit(0);
 }
 
-const [lastOrder, orderLog] = await Promise.all([
-  getState('orders:last'), getState('orders:log'),
+const [lastOrder, orderLog, shopify] = await Promise.all([
+  getState('orders:last'), getState('orders:log'), getState('shopify:checkout-completion'),
 ]);
 const orderAge = (nowMs - Date.parse(lastOrder?.checkedAt)) / 60_000;
 const orderCheckFresh = orderAge >= 0 && orderAge <= Number(dropSettings.purchase_tracking_check_max_age_minutes || 20)
