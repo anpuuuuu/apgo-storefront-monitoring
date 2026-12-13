@@ -53,7 +53,9 @@ APGO MY · 店铺可能有问题｜要你马上处理
 
 ### 固定購物流程（觀察模式）
 
-`core-shopping-watch.yml` 每 30 分鐘獨立跑 APGO MY 的 Android 瀏覽器旅程：首頁 → 固定商品和規格 → 加一件 → 購物車 → Shopify Checkout 摘要。它不依賴 GA4、廣告頁清單或 Theme repo 的 checkout。結果保留在 Actions；觀察期間不寫正式心跳、不發 Telegram。測試不填聯絡資料、不付款、不建立訂單。運費規則由現有 Cart API 探測獨立覆蓋。詳見 [12 月結帳審計與回放](docs/CHECKOUT-AUDIT-20261211.md)。
+`core-shopping-watch.yml` 由 Cloudflare Dispatcher 在每小時 :15、:45（MYT）派發，並保留手動入口。它獨立跑 APGO MY 的 Android 瀏覽器旅程：首頁 → 固定商品和規格 → 加一件 → 購物車 → Shopify Checkout 摘要。D1 `state` 的 `apgo-my:core-shopping:slot:` 鍵記錄派發與 Actions run ID，測試結果保留在 Actions；觀察期間不寫正式心跳、不發 Telegram。透過 `CORE_SHOPPING_DISPATCH_ENABLED=false` 可單獨暫停派發。
+
+驗收由 UTC :15 或 :45 時段起算：`node scripts/core-shopping-observation.mjs --start <UTC ISO 時段> --slots 3`；三輪準時通過後從下一個時段開始，用同一命令的 `--slots 96` 驗收 48 小時。測試不填聯絡資料、不付款、不建立訂單。運費規則由現有 Cart API 探測獨立覆蓋。詳見 [12 月結帳審計與回放](docs/CHECKOUT-AUDIT-20261211.md)。
 
 ### 廣告及發版回歸
 

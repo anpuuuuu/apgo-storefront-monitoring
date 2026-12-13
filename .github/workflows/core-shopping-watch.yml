@@ -1,9 +1,14 @@
 name: APGO MY core shopping journey
 
 on:
-  schedule:
-    - cron: '13,43 * * * *'
   workflow_dispatch:
+    inputs:
+      slot_id:
+        description: UTC slot supplied by the Dispatcher. Leave blank for a manual check.
+        type: string
+        required: false
+
+run-name: core-shopping ${{ inputs.slot_id || 'manual' }}
 
 permissions:
   contents: read
@@ -14,7 +19,6 @@ concurrency:
 
 jobs:
   observe:
-    if: github.event_name != 'schedule' || vars.MONITOR_SCHEDULE_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -37,9 +41,23 @@ jobs:
           MONITOR_SUITE: core
           MONITOR_JOURNEY: core-shopping
           MONITOR_SPEC: tests/core-shopping-watch.spec.js
+          MONITOR_SLOT_ID: ${{ inputs.slot_id }}
           MONITOR_RETRY_DELAY_SECONDS: '60'
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: node scripts/run-layer2-journey.mjs
+        run: |
+          node -e '
+            const slot = process.env.MONITOR_SLOT_ID;
+            if (slot) {
+              const at = Date.parse(slot);
+              const now = Date.now();
+              if (!Number.isFinite(at) || new Date(at).toISOString() !== slot
+                || ![15, 45].includes(new Date(at).getUTCMinutes()) || at % 60000 !== 0
+                || now < at || now >= at + 30 * 60_000) {
+                throw new Error("CORE_SHOPPING_SLOT_INVALID_OR_EXPIRED");
+              }
+            }
+          '
+          node scripts/run-layer2-journey.mjs
       - uses: actions/upload-artifact@v7
         if: always()
         with:

@@ -10,7 +10,8 @@
     // Rollout gate for the Cron scheduler: false -> ticks are logged as skipped.
     "SCHEDULER_ENABLED": "true",
     // true -> plan and log every decision, never POST a workflow_dispatch.
-    "SCHEDULER_DRY_RUN": "false"
+    "SCHEDULER_DRY_RUN": "false",
+    "CORE_SHOPPING_DISPATCH_ENABLED": "true"
   },
   "triggers": {
     "crons": ["*/5 * * * *"]
@@ -27,6 +28,13 @@
     {
       "binding": "DELIVERIES",
       "id": "640c1b6bdbd442c18c28ba6c83a63566"
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "CORE_DB",
+      "database_name": "apgo-monitoring",
+      "database_id": "c75e84af-67df-4761-a559-2b0c1d904989"
     }
   ],
   "observability": {
