@@ -1,0 +1,5 @@
+FROM sessions
+SHOW sessions, sessions_that_reached_checkout, sessions_that_completed_checkout
+TIMESERIES hour
+SINCE startOfHour(-48h) UNTIL now
+ORDER BY hour ASC

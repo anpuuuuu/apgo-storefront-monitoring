@@ -96,10 +96,11 @@ export async function heartbeat(layer, detail = {}) {
     console.log(JSON.stringify({ shadow: true, heartbeatSuppressed: true, siteId, layer, detailSuppressed: true }));
     return;
   }
+  const status = layer === 'layer4' && detail.status === 'error' ? 'error' : 'ok';
   const response = await fetch(`${workerUrl}/heartbeat`, {
     method: 'POST',
     headers: { authorization: `Bearer ${process.env.MONITOR_HEARTBEAT_TOKEN}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ siteId, layer, source: 'github-actions', status: 'ok', detail: { ...detail, runUrl: process.env.RUN_URL || '' } }),
+    body: JSON.stringify({ siteId, layer, source: 'github-actions', status, detail: { ...detail, runUrl: process.env.RUN_URL || '' } }),
   });
   if (!response.ok) throw new Error(`Heartbeat HTTP ${response.status}: ${await response.text()}`);
 }

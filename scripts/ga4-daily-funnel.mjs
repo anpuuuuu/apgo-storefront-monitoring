@@ -13,7 +13,7 @@ import {
 } from './monitor-lib.mjs';
 import { dailyPublicStatus } from './ga4-public-status.mjs';
 import { dailyFunnelAlert, dailyIssues, dailyQualityAlert, persistentDailyAnomalies, splitDailyAnomalies } from './ga4-daily-alert-lib.mjs';
-import { coverageForDate, isDailyStageFresh } from './ga4-anomaly-lib.mjs';
+import { businessCoverageForDate, coverageForDate, isDailyStageFresh } from './ga4-anomaly-lib.mjs';
 
 requireEnv();
 
@@ -259,7 +259,8 @@ if (overallCurrent.transactions > 0 && overallCurrent.revenue === 0) {
 // How much of the target day the realtime rules actually observed. Missing
 // state means the coverage log has not started yet; do not report on it.
 const coverageState = await getState('ga4:realtime:coverage');
-const realtimeCoverage = coverageState
+const realtimeCoverage = businessCoverageForDate(coverageState, targetDate, config.ga4.timezone, config.ga4.realtime.window_minutes);
+const executionCoverage = coverageState
   ? coverageForDate(coverageState.checkedAt, targetDate, config.ga4.timezone, config.ga4.realtime.window_minutes)
   : null;
 if (realtimeCoverage && realtimeCoverage.ratio < Number(config.ga4.realtime.coverage_min_ratio || 0)) {
@@ -280,6 +281,7 @@ const summary = {
   anomalies,
   dataQualityIssues,
   realtimeCoverage,
+  executionCoverage,
 };
 
 if (stage === 'primary') {

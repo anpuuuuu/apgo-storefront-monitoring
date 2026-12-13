@@ -82,10 +82,9 @@ export function settledWindow(nowMs, { timeZone, lagMinutes = 120, slotMinutes =
    nothing was judged for a week.
 
    minLag keeps the old floor when GA4 is quick. maxLag stops a stalled
-   frontier (a removed tag looks like one) from dragging the rules back
-   indefinitely: past it the slot is read anyway, comes back empty, and the
-   empty-window path says whether GA4 is late or the tag is gone. An unknown
-   frontier falls back to minLag for the same reason. */
+   frontier from making a past measurement look current. The runner
+   rejects a missing frontier, flags stalls and caps catch-up at the last
+   settled slot, even if this lag estimate has reached its ceiling. */
 export function settledLagMinutes(nowMs, frontierStamp, { timeZone, minLag = 120, margin = 120, maxLag = 480 }) {
   const frontierMs = minuteToMs(frontierStamp, timeZone);
   if (!Number.isFinite(frontierMs)) return minLag;
@@ -93,28 +92,20 @@ export function settledLagMinutes(nowMs, frontierStamp, { timeZone, minLag = 120
   return Math.min(maxLag, Math.max(minLag, behind + margin));
 }
 
-/* Which slot this run judges: the one after the last slot judged, as long
-   as GA4 has finished it. GA4's frontier moves in uneven jumps (15:35 at
-   18:58 MYT, 17:35 at 21:03 on 2026-10-15), so always taking the newest
-   settled slot skipped every other one: runs read 13:00, 14:00, 15:00 and
-   never 13:30 or 14:30. Worse, with the gap allowance widened to bridge
-   those skips, 13:00 and 14:00 -- two unrelated quiet half hours with no
-   checkout -- counted as two in a row and paged begin_checkout_zero red at
-   19:26, while the 13:30 slot between them held six checkouts and two
-   sales. Walking forward one slot at a time judges every slot and keeps a
-   streak made of neighbours.
-
-   A frontier that slips back leaves the last slot in place (read again, it
-   is a duplicate and moves no streak). A backlog beyond maxBacklogMinutes
-   (runs stopped for hours) jumps to the newest slot and lets the gap
-   restart any streak rather than crawling through stale slots. */
-export function nextSlotToJudge(lastStartMs, newest, { timeZone, slotMinutes = 30, maxBacklogMinutes = 120 }) {
-  const last = Number(lastStartMs);
-  if (!Number.isFinite(last)) return newest;
-  if (newest.startMs <= last) return settledWindow(last, { timeZone, lagMinutes: 0, slotMinutes });
-  const next = last + slotMinutes * 60_000;
-  if (newest.startMs - next > maxBacklogMinutes * 60_000) return newest;
-  return settledWindow(next, { timeZone, lagMinutes: 0, slotMinutes });
+/* Bound work per run, never the age of the first unjudged slot. The caller
+   checkpoints in order. A repeated or retreating frontier has no new data. */
+export function slotsToJudge(lastStartMs, newest, { timeZone, slotMinutes = 30, batchSize = 6 }) {
+  if (lastStartMs == null) return [newest];
+  const step = slotMinutes * 60_000;
+  if (!Number.isSafeInteger(lastStartMs) || (newest.startMs - lastStartMs) % step !== 0
+      || !Number.isInteger(batchSize) || batchSize < 1 || batchSize > 8) {
+    throw new Error('Invalid GA4 cursor or batch size');
+  }
+  const slots = [];
+  for (let ms = lastStartMs + step; ms <= newest.startMs && slots.length < batchSize; ms += step) {
+    slots.push(settledWindow(ms, { timeZone, lagMinutes: 0, slotMinutes }));
+  }
+  return slots;
 }
 
 /* A wider cohort ending at the newest settled slot. Checkout completion is
@@ -176,13 +167,13 @@ export function countsForWindow(report, window, eventNames) {
 /* Median of the same clock slot on earlier days, which is what the slot should
    be compared against. Rows from the slot's own day are excluded so a day
    cannot be its own baseline. */
-export function baselineForSlot(report, window, eventNames, medianFn) {
+export function baselineForSlot(report, window, eventNames, medianFn, earliestDate = '') {
   const byDate = new Map();
   for (const row of report?.rows || []) {
     const stamp = row.dimensionValues?.[0]?.value || '';
     if (stamp.length !== 12) continue;
     const date = stamp.slice(0, 8);
-    if (date >= window.startStamp.slice(0, 8)) continue;
+    if (date < earliestDate || date >= window.startStamp.slice(0, 8)) continue;
     const minute = Number(stamp.slice(10, 12));
     const slotStart = Math.floor(minute / window.slotMinutes) * window.slotMinutes;
     if (`${stamp.slice(8, 10)}${String(slotStart).padStart(2, '0')}` !== window.clock) continue;
@@ -220,20 +211,29 @@ export function baselineForRollingWindow(report, window, eventNames, medianFn, {
 }
 
 export function evaluateCheckoutCompletion(current, baseline, settings = {}) {
-  const checkout = Number(current?.begin_checkout || 0);
-  const purchase = Number(current?.purchase || 0);
-  const baselineCheckout = Number(baseline?.begin_checkout || 0);
-  const baselineRate = Number(baseline?.checkout_to_purchase || 0);
-  const currentRate = checkout > 0 ? purchase / checkout : 0;
-  const absoluteDrop = baselineRate - currentRate;
-  const ratioToBaseline = baselineRate > 0 ? currentRate / baselineRate : null;
-  const abnormal = checkout >= Number(settings.checkout_min || 15)
-    && baselineCheckout >= Number(settings.baseline_checkout_min || 8)
-    && Number(baseline?.sample_days || 0) >= Number(settings.baseline_min_days || 14)
-    && baselineRate > 0
-    && currentRate < baselineRate * Number(settings.ratio_to_baseline || 0.5)
-    && absoluteDrop >= Number(settings.absolute_drop || 0.15);
-  return { abnormal, checkout, purchase, currentRate, baselineRate, baselineCheckout, absoluteDrop, ratioToBaseline };
+  const checkout = current?.begin_checkout;
+  const purchase = current?.purchase;
+  const baselineCheckout = baseline?.begin_checkout;
+  const baselineRate = baseline?.checkout_to_purchase;
+  const days = baseline?.sample_days;
+  const valid = [checkout, purchase, days].every((x) => Number.isSafeInteger(x) && x >= 0)
+    && [baselineCheckout, baselineRate].every((x) => Number.isFinite(x) && x >= 0);
+  const currentRate = valid && checkout > 0 ? purchase / checkout : null;
+  const absoluteDrop = currentRate === null ? null : baselineRate - currentRate;
+  const ratioToBaseline = currentRate !== null && baselineRate > 0 ? currentRate / baselineRate : null;
+  const reason = !valid ? 'invalid_counts'
+    : checkout < Number(settings.checkout_min || 15) ? 'low_volume'
+    : baselineCheckout < Number(settings.baseline_checkout_min || 8) ? 'low_baseline_volume'
+    : days < Number(settings.baseline_min_days || 14) ? 'short_baseline'
+    : baselineRate <= 0 ? 'missing_baseline_rate' : null;
+  const belowRatio = ratioToBaseline !== null && ratioToBaseline < Number(settings.ratio_to_baseline || 0.5);
+  const abnormal = !reason && belowRatio && absoluteDrop >= Number(settings.absolute_drop || 0.15);
+  const status = reason ? 'unknown' : abnormal ? 'abnormal' : 'normal';
+  return {
+    status, reason, abnormal, canRecover: status === 'normal' && !belowRatio,
+    checkout, purchase, currentRate, baselineRate, baselineCheckout, absoluteDrop, ratioToBaseline,
+    sampleDays: days,
+  };
 }
 
 /* "Two consecutive windows" only means something when the samples are
@@ -242,7 +242,7 @@ export function evaluateCheckoutCompletion(current, baseline, settings = {}) {
    GitHub's own cron can now also land two runs a minute apart. A gap above
    max_gap_minutes restarts the count, a gap below min_gap_minutes is the
    same window sampled twice and does not advance it. */
-export function nextRuleState(previous, abnormal, nowMs, settings, window = null) {
+export function nextRuleState(previous, abnormal, nowMs, settings, window = null, { historical = false } = {}) {
   const prior = { consecutive: 0, active: false, lastAlertedAt: 0, ...(previous || {}) };
   /* With a settled window the run clock no longer says anything useful: the
      job runs every 28 minutes but reads a slot that only moves every 30, so
@@ -254,8 +254,15 @@ export function nextRuleState(previous, abnormal, nowMs, settings, window = null
   const gapMinutes = Number.isFinite(priorMs) ? (currentMs - priorMs) / 60_000 : null;
   const coverageGap = gapMinutes !== null && gapMinutes > settings.max_gap_minutes;
   const duplicate = window
-    ? prior.windowKey === window.key
+    ? prior.windowKey === window.key || (gapMinutes !== null && gapMinutes <= 0)
     : gapMinutes !== null && gapMinutes < settings.min_gap_minutes;
+  if (window && duplicate) {
+    return { next: { ...prior, duplicate: true }, confirmed: false, recovered: false };
+  }
+  // null breaks a streak but cannot close an incident. Backfill can supply
+  // adjacent evidence for the newest slot, never a historical all-clear.
+  const recovered = Boolean(prior.active && abnormal === false && !historical && !duplicate);
+  const active = Boolean(prior.active && !recovered);
   let consecutive = 0;
   if (abnormal) {
     if (gapMinutes === null || coverageGap) consecutive = 1;
@@ -266,9 +273,11 @@ export function nextRuleState(previous, abnormal, nowMs, settings, window = null
   const next = {
     ...prior,
     consecutive,
-    active: abnormal ? Boolean(prior.active) : false,
+    active,
+    status: abnormal == null || (active && historical) ? 'unknown' : abnormal ? 'abnormal' : 'normal',
     // When the abnormal streak began, for "已持续 X" in alerts and recovery.
-    abnormalSince: abnormal ? (restarted ? new Date(nowMs).toISOString() : prior.abnormalSince) : null,
+    abnormalSince: active ? prior.abnormalSince || prior.firstAlertedAt
+      : abnormal ? (restarted ? new Date(nowMs).toISOString() : prior.abnormalSince) : null,
     checkedAt: new Date(nowMs).toISOString(),
     windowKey: window ? window.key : prior.windowKey,
     windowStartMs: window ? window.startMs : prior.windowStartMs,
@@ -276,7 +285,7 @@ export function nextRuleState(previous, abnormal, nowMs, settings, window = null
     coverageGap,
     duplicate,
   };
-  return { next, confirmed: consecutive >= settings.consecutive_zeros };
+  return { next, confirmed: !historical && !duplicate && consecutive >= settings.consecutive_zeros, recovered };
 }
 
 /* Re-alert cadence for a persisting condition. `schedule` is either a number
@@ -318,8 +327,8 @@ export function topScreensForEvent(report, eventName, limit = 5) {
   return rows.slice(0, limit);
 }
 
-export function appendCoverage(list, nowIso, cap = 96) {
-  return [...(Array.isArray(list) ? list : []).filter(Boolean), nowIso].slice(-cap);
+export function appendCoverage(list, nowIso, cap = 192) {
+  return [...new Set([...(Array.isArray(list) ? list : []).filter(Boolean), nowIso])].slice(-cap);
 }
 
 function localParts(timestamp, timeZone) {
@@ -343,6 +352,13 @@ export function coverageForDate(timestamps, dateYYYYMMDD, timeZone, windowMinute
     buckets.add(Math.floor(minuteOfDay / windowMinutes));
   }
   return { windows: buckets.size, expected, ratio: expected ? buckets.size / expected : 0 };
+}
+
+// Older releases kept execution times only. Ignore the partial migration day.
+export function businessCoverageForDate(state, date, timeZone, windowMinutes = 30) {
+  if (!Array.isArray(state?.windowStarts) || !state.firstSlot || date < state.firstSlot.slice(0, 8)
+    || (date === state.firstSlot.slice(0, 8) && !state.firstSlot.endsWith('0000'))) return null;
+  return coverageForDate(state.windowStarts, date, timeZone, windowMinutes);
 }
 
 /* Deviation-band rules for partial failures. Both require the current count
@@ -453,7 +469,7 @@ export function nextEmptyState(previous, window) {
 /* What the synthetic checkout probe saw during the window this alert is
    about.
 
-   A Layer 4 alert names a slot that closed up to two hours ago, so "the probe
+   A Layer 4 alert names a slot that closed hours ago, so "the probe
    is fine now" answers a question nobody asked. The probe runs every 20
    minutes and keeps a rolling log, so the honest answer is what it found
    inside that slot -- on 2026-09-24 it had passed three times inside the very
@@ -483,9 +499,9 @@ export function watchVerdictLine(log, window, { nowMs = Date.now(), maxAgeMinute
     if (!measured) return `🤖 结账探测：覆盖该时段跑了 ${covering.length} 次，但都没测准（限流或超时），说明不了什么`;
     if (!broken) {
       const how = measured === 1 ? '一次，成功加购并拿到运费' : `${measured} 次，全部成功加购并拿到运费`;
-      return `🤖 结账探测：覆盖该时段跑了 ${how} → 那时店铺能买，优先查 GA4 埋点而不是店铺`;
+      return `🤖 结账探测：覆盖该时段跑了 ${how}。未测试付款，请核对同期订单和 GA4 埋点`;
     }
-    return `🤖 结账探测：覆盖该时段 ${broken}/${measured} 次走不完结账 → 这很可能是真的故障，先按下面的清单查`;
+    return `🤖 结账探测：覆盖该时段 ${broken}/${measured} 次加购或运费检查未通过，请先检查对应环节`;
   }
 
   // No probe landed inside the slot. Say so, and offer the nearest one with
@@ -536,8 +552,8 @@ export const RULE_COPY = {
   checkout_completion_drop: {
     level: 'act',
     store: '店铺可能有问题',
-    title: '进了结账，但付款成功的人明显变少',
-    meaning: '进入结账的人数正常，但最后付款成功的比例比平时低很多，弃单可能在增加。',
+    title: 'GA4 结账完成率明显下降',
+    meaning: 'GA4 记录的购买次数与开始结账次数之比明显下降。请核对实际成交和追踪是否正常。',
     advice: '请看 Shopify 后台的弃单（abandoned checkouts），并检查付款方式、折扣、地址验证和库存。',
   },
   ga4_collection_zero: {
@@ -551,7 +567,7 @@ export const RULE_COPY = {
     level: 'watch',
     store: '店铺正常',
     title: '有订单，但 GA4 没记到购买',
-    meaning: 'Shopify 刚收到订单，可是 GA4 连续两个时段都没记到购买。生意没坏，是购买追踪断了，广告会因此少算成交。',
+    meaning: '连续多个时段有网店订单建立，GA4 却没有记到购买。请核对追踪和实际成交。',
     advice: '请检查 Web Pixel / GA4 的结账事件设置。',
   },
 };
@@ -579,7 +595,7 @@ function windowSentence(window, nowMs) {
   if (!window?.startStamp) return '';
   const clock = (stamp) => `${stamp.slice(8, 10)}:${stamp.slice(10, 12)}`;
   const ago = duration(Math.max(0, nowMs - window.endMs));
-  return `看的是 ${clock(window.startStamp)}–${clock(window.endStamp)} 这半小时，也就是 ${ago}前（GA4 报表要等这段补齐才读，所以总是晚一段）。`;
+  return `看的是 ${clock(window.startStamp)}–${clock(window.endStamp)} 这段时间，也就是 ${ago}前（GA4 报表要等这段补齐才读，所以总是晚一段）。`;
 }
 
 export function businessAlert({ rule, site = '', alertCount = 1, abnormalSince = null, nowMs = Date.now(), window = null, detail = {}, screensLine = '', probeLine = '', runUrl = '' }) {
@@ -606,14 +622,15 @@ export function businessAlert({ rule, site = '', alertCount = 1, abnormalSince =
   });
 }
 
-export function businessRecoveryAlert({ rule, site = '', lastedMs = null, nowMs = Date.now(), detail = {}, runUrl = '' }) {
+export function businessRecoveryAlert({ rule, site = '', window = null, lastedMs = null, nowMs = Date.now(), detail = {}, runUrl = '' }) {
   const copy = RULE_COPY[rule] || { title: rule };
   return buildAlert({
     level: 'ok',
     title: `恢复了：${copy.title}`,
     site,
-    store: '店铺正常',
+    store: rule === 'checkout_completion_drop' ? 'GA4 结账完成率已回升' : '店铺正常',
     lines: [
+      windowSentence(window, nowMs),
       Number.isFinite(lastedMs) && lastedMs > 0 ? `持续了 ${duration(lastedMs)}。` : '',
       describeCounts(detail.current, detail.baseline),
     ],
