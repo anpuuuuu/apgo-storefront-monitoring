@@ -3,7 +3,7 @@ import { readLimitedText } from './errors.mjs';
 import { bearerToken, secretMatches } from './security.mjs';
 
 const SITE = 'apgo-my';
-export const CHECKOUT_PREFIX = siteKey(SITE, 'shadow:shopify:checkout-hours:');
+export const CHECKOUT_PREFIX = siteKey(SITE, 'shopify:checkout-hours:');
 const HOUR = 3_600_000;
 const MAX_BYTES = 16_384;
 const iso = (ms) => new Date(ms).toISOString();
@@ -80,7 +80,7 @@ export async function receiveCheckoutHours(request, env, nowMs = Date.now()) {
   const slot = Math.floor(scheduled / (HOUR / 2)) * (HOUR / 2);
   try {
     // One immutable row per scheduled half hour, even on concurrent retries.
-    // Bound the cleanup to this site's shadow prefix and its 35-day history.
+    // Bound the cleanup to this site's checkout prefix and its 35-day history.
     const [insert] = await env.DB.batch([
       env.DB.prepare(`INSERT INTO state (key, value, updated_at) VALUES (?1, ?2, datetime('now'))
         ON CONFLICT(key) DO NOTHING`).bind(CHECKOUT_PREFIX + iso(slot), JSON.stringify(snapshot)),
