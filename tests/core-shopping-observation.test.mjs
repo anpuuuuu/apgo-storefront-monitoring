@@ -122,7 +122,41 @@ test('requires at least 92/96 observed windows with no duplicate execution', () 
     slotId: time(index * 30), finalStatus: 'passed', attempts: [attempt(index * 30 + 1)],
   }]));
   const options = { start, slots: 96, runs, results, now: Date.parse(time(96 * 30)) };
-  assert.equal(auditSlots(options).meetsThreshold, true);
-  assert.equal(auditSlots({ ...options, runs: runs.slice(1) }).meetsThreshold, false);
+  const gaps = auditSlots(options);
+  assert.equal(gaps.meetsThreshold, false);
+  assert.equal(gaps.maxConsecutiveMissing, 4);
+  assert.equal(gaps.longestGapMinutes, 148);
+  for (const i of [92, 93, 94, 95]) {
+    runs.push(run(time(i * 30), i + 1));
+    results.set(i + 1, { slotId: time(i * 30), finalStatus: 'passed', attempts: [attempt(i * 30 + 1)] });
+  }
+  options.runs = runs.filter(row => ![7, 12, 38, 70].includes(row.databaseId));
+  const scattered = auditSlots(options);
+  assert.equal(scattered.valid, 92);
+  assert.equal(scattered.maxConsecutiveMissing, 1);
+  assert.equal(scattered.longestGapMinutes, 60);
+  assert.equal(scattered.meetsThreshold, true);
+  assert.equal(auditSlots({ ...options, runs: options.runs.slice(1) }).meetsThreshold, false);
   assert.equal(auditSlots({ ...options, runs: [...runs, run(time(2_820), 100), run(time(2_820), 101)] }).meetsThreshold, false);
+});
+
+test('a measured transient 429 cannot override a pass or promote an unrelated failure', () => {
+  const http429 = { responses: 5, stages: { add: { hits: 2, recovered: 1 } } };
+  const bad = i => ({ ...failedAttempt(60 + i * 2, i, 'storefront_failure', 'unknown'), http429 });
+  const runs = [run(start, 1), run(time(30), 2), run(time(60), 3, { conclusion: 'failure' })];
+  const results = new Map([
+    [1, { slotId: start, finalStatus: 'passed', attempts: [attempt(1, 1, { http429 })] }],
+    [2, { slotId: time(30), finalStatus: 'passed', attempts: [attempt(31)] }],
+    [3, { slotId: time(60), finalStatus: 'failed', attempts: [bad(1), bad(2)] }],
+  ]);
+  const report = auditSlots({ start, slots: 3, runs, results, now: Date.parse(time(90)) });
+  assert.deepEqual(report.rows.map(r => r.status), ['passed', 'passed', 'invalid']);
+  assert.equal(report.rows[1].observed429Responses, null);
+  assert.equal(report.http429.completeRuns, 2);
+  assert.equal(report.http429.partialOrLegacyRuns, 1);
+  assert.equal(report.http429.passedWith429, 1);
+  assert.equal(report.http429.affectedRuns, 2);
+  assert.equal(report.http429.observedResponses, 6);
+  assert.equal(report.shopify429Attempts, 3);
+  assert.equal(report.http429.terminalAttempts, 0);
 });

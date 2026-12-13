@@ -15,6 +15,7 @@
 
    Usage: node scripts/storefront-watch.mjs   (from storefront-watch.yml) */
 import fs from 'node:fs';
+import throttles from './probe-throttles.cjs';
 import { discoverAdTargets } from './discover-ad-targets.mjs';
 import { createStorefrontClient, probeProduct, snapshotHandles } from './checkout-probe-lib.mjs';
 import {
@@ -131,12 +132,19 @@ if (!handles.length) {
    is the probe failing to look and is retried next time. */
 const gone = [];
 const results = [];
+const samples = [];
 for (const handle of handles) {
   if (results.length) await sleep(Number(settings.pause_ms) || 4_000);
   // A fresh client per product means a fresh cart cookie, so the cart starts
   // empty and one product's failure cannot contaminate the next.
-  const client = createStorefrontClient({ baseUrl: site.baseUrl });
-  const product = await fetchProduct(client, handle);
+  const meter = throttles.tracker(site.baseUrl);
+  samples.push(meter);
+  const client = createStorefrontClient({ baseUrl: site.baseUrl, onResponse: meter.record });
+  const product = await fetchProduct(client, handle).catch(error => {
+    // Preserve counters even if the product request times out after a 429.
+    console.log(JSON.stringify({ event: 'watch_http_interrupted', http429: throttles.combine(samples.map(s => s.summary())) }));
+    throw error;
+  });
   if (product?.missing) {
     gone.push(handle);
     results.push({ handle, title: handle, probe: null, judgement: { status: 'unmeasured', reasons: ['这个商品已经不存在（404），从探测清单拿掉'] } });
@@ -153,7 +161,9 @@ for (const handle of handles) {
 const verdict = judgeRun(results.map((entry) => entry.judgement));
 const nowMs = Date.now();
 const mode = settings.mode || 'observe';
+const http429 = throttles.combine(samples.map(s => s.summary()));
 const summary = {
+  http429,
   event: 'storefront_watch',
   mode,
   status: verdict.status,
@@ -188,6 +198,7 @@ if (gone.length) {
    rolling log for it to read. */
 await setState(LOG_KEY, appendWatchLog(await getState(LOG_KEY), {
   at: nowMs,
+  http429,
   status: verdict.status,
   measured: verdict.measured,
   broken: verdict.broken,

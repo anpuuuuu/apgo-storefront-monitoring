@@ -1,0 +1,8 @@
+{
+  "scheduledAt": "{{ scheduledAt }}",
+  "rows": [
+    {% for row in getAnalyticsData.rows %}
+      {"hour":"{{ row.hour }}","humanStarts":"{{ row.sessions_that_reached_checkout }}"}{% unless forloop.last %},{% endunless %}
+    {% endfor %}
+  ]
+}

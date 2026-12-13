@@ -5,7 +5,8 @@ import { bearerToken, secretMatches } from './security.mjs';
 import { runScheduledUptime } from './uptime.mjs';
 import { receiveOrderEvent, runOrderHeartbeat } from './orders.mjs';
 import { runShopifyMonitor } from './shopify-monitor.mjs';
-import { receiveCheckoutHours } from './shopify-checkout-hours.mjs';
+import { observeCheckout } from './checkout-review.mjs';
+import { receiveCheckoutHours, receiveHumanHours } from './shopify-checkout-hours.mjs';
 import { runAbandonedObservation } from './shopify-abandoned.mjs';
 
 function json(value, status = 200, headers = {}) {
@@ -79,6 +80,7 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === '/health' && request.method === 'GET') return health(env);
     if (url.pathname === '/heartbeat' && request.method === 'POST') return heartbeat(request, env);
+    if (url.pathname === '/shopify/checkout-human') return receiveHumanHours(request, env);
     if (url.pathname === '/shopify/checkout-hours') return receiveCheckoutHours(request, env);
     if (url.pathname === '/orders/event') return receiveOrderEvent(request, env);
     if (url.pathname === '/beacon' || url.pathname === '/') return receiveError(request, env);
@@ -96,6 +98,9 @@ export default {
       if (!result.duplicate) {
         try { await runShopifyMonitor(env); }
         catch { console.error(JSON.stringify({ event: 'shopify_checkout_check_failed' })); }
+        // Observations have independent storage and cannot change a live verdict.
+        try { await observeCheckout(env); }
+        catch { console.error(JSON.stringify({ event: 'shopify_internal_review_failed' })); }
         await digestBrowserErrors(env);
       }
       // Order heartbeat every 10 minutes for sites that push order events.

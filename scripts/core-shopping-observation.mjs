@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import throttles from './probe-throttles.cjs';
 import { execFile } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
@@ -36,7 +37,7 @@ export function parseResultLog(log) {
 function concreteFailure(attempt) {
   if (attempt.status !== 'failed' || attempt.classification !== 'storefront_failure') return null;
   const error = String(attempt.error ?? '');
-  const checkout = error.match(/\b(CHECKOUT_NOT_REACHED|CHECKOUT_TOTAL_MISMATCH|CHECKOUT_TOTAL_UNAVAILABLE)\b/);
+  const checkout = error.match(/\b(ADD_CLICK_NO_REQUEST|ADD_CONFIRMED_EMPTY_CART|CHECKOUT_SHELL_STALLED|CHECKOUT_NOT_REACHED|CHECKOUT_TOTAL_MISMATCH|CHECKOUT_TOTAL_UNAVAILABLE)\b/);
   if (checkout) return checkout[1];
   const http = error.match(/(\/cart(?:\/add)?\.js) (?:returned non-JSON )?HTTP 5\d{2}\b/i);
   return http ? `HTTP_5XX ${http[1]}` : null;
@@ -47,7 +48,7 @@ function shopifyRateLimited(attempt) {
   const error = String(attempt.error ?? '');
   if (attempt.classification === 'TEST_CONFIG_STALE') return /\bproduct \S+ returned HTTP 429\b/i.test(error);
   return attempt.classification === 'MONITOR_RATE_LIMIT'
-    && (/\/cart(?:\/add)?\.js\b.*\b429\b/i.test(error) || /Shopify localization remained rate limited/i.test(error));
+    && (/\/cart(?:\/add)?\.js\b.*\b429\b/i.test(error) || /Shopify localization remained rate limited|checkout navigation HTTP 429/i.test(error));
 }
 
 function resultStatus(run, result, slot, start, end) {
@@ -64,11 +65,21 @@ function resultStatus(run, result, slot, start, end) {
     || finished[index] < started[index] || (index > 0 && started[index] < finished[index - 1])
   ))) return { status: 'invalid', detail: 'Invalid attempt log' };
 
-  const shopify429Attempts = attempts.filter(shopifyRateLimited).length;
+  // Terminal classifications remain independent of the response counters.
+  // A 429 on an asset must not turn an unrelated test error into a throttle.
+  const terminal = attempts.filter(shopifyRateLimited).length;
+  const metered = attempts.map(a => a.http429).filter(v => throttles.valid(v) && v.responses > 0);
+  const http429 = throttles.combine(metered);
+  const hits = x => Object.values(x.stages).reduce((n, s) => n + s.hits, 0);
+  const shopify429Attempts = attempts.filter(a => shopifyRateLimited(a)
+    || (throttles.valid(a.http429) && hits(a.http429))).length;
   const evidence = {
     probeStartedAt: new Date(started[0]).toISOString(),
     probeFinishedAt: new Date(finished.at(-1)).toISOString(),
     shopify429Attempts,
+    terminal429Attempts: terminal,
+    http429, completeTelemetry: metered.length === attempts.length,
+    observed429Responses: http429 ? hits(http429) : null,
   };
   if (finished.at(-1) >= end || Date.parse(run.updatedAt) >= end) return { status: 'late', ...evidence };
   const failures = attempts.map(concreteFailure);
@@ -82,7 +93,7 @@ function resultStatus(run, result, slot, start, end) {
   if (run.conclusion === 'failure' && finalStatus === 'failed' && attempts.length === 2
     && attempts.every((attempt) => attempt.status === 'failed')) {
     if (failures[0] && failures[0] === failures[1]) return { status: 'storefront_failure', detail: failures[0], ...evidence };
-    if (shopify429Attempts) return { status: 'shopify_429', ...evidence };
+    if (terminal) return { status: 'shopify_429', ...evidence };
   }
   return { status: 'invalid', detail: 'Unconfirmed failure or inconsistent result', ...evidence };
 }
@@ -124,7 +135,24 @@ export function auditSlots({ start, slots, runs, results = new Map(), expiredRun
   const minimumValid = slots === 3 ? 3 : 92;
   const complete = now >= first + slots * SLOT_MS;
   const ready = rows.every((row) => row.status === 'passed' || row.status === 'transient_pass');
-  const threshold = slots === 3 ? ready : valid >= minimumValid && counts.duplicate === 0;
+  let consecutive = 0, consecutiveMissing = 0, maxConsecutiveMissing = 0, maxConsecutiveUnmeasured = 0;
+  let previous = first, longestGapMs = 0;
+  for (const row of rows) {
+    if (row.status === 'not_due' || row.status === 'pending') continue;
+    const measured = ['passed', 'transient_pass', 'storefront_failure'].includes(row.status);
+    consecutiveMissing = row.status === 'missing' ? consecutiveMissing + 1 : 0;
+    maxConsecutiveMissing = Math.max(maxConsecutiveMissing, consecutiveMissing);
+    consecutive = measured ? 0 : consecutive + 1;
+    maxConsecutiveUnmeasured = Math.max(maxConsecutiveUnmeasured, consecutive);
+    if (measured) {
+      const end = Date.parse(row.probeFinishedAt);
+      longestGapMs = Math.max(longestGapMs, end - previous);
+      previous = end;
+    }
+  }
+  longestGapMs = Math.max(longestGapMs, Math.min(now, first + slots * SLOT_MS) - previous);
+  const threshold = slots === 3 ? ready
+    : valid >= minimumValid && counts.duplicate === 0 && maxConsecutiveMissing <= 1;
   return {
     start: new Date(first).toISOString(),
     end: new Date(first + slots * SLOT_MS).toISOString(),
@@ -133,9 +161,22 @@ export function auditSlots({ start, slots, runs, results = new Map(), expiredRun
     complete,
     valid,
     minimumValid,
+    maxConsecutiveMissing,
+    maxConsecutiveUnmeasured,
+    longestGapMinutes: Math.round(longestGapMs / 600) / 100,
     startupReady: slots === 3 ? ready : null,
     meetsThreshold: complete || (slots === 3 && ready) ? threshold : null,
     counts,
+    http429: {
+      completeRuns: rows.filter(r => r.completeTelemetry).length,
+      partialOrLegacyRuns: rows.filter(r => r.completeTelemetry === false).length,
+      affectedRuns: rows.filter(r => r.shopify429Attempts > 0).length,
+      passedWith429: rows.filter(r => r.shopify429Attempts > 0 && ['passed', 'transient_pass'].includes(r.status)).length,
+      terminalAttempts: rows.reduce((n, r) => n + (r.terminal429Attempts || 0), 0),
+      observedResponses: rows.some(r => r.http429)
+        ? rows.reduce((n, r) => n + (r.observed429Responses || 0), 0) : null,
+      measured: throttles.combine(rows.map(r => r.http429).filter(Boolean)),
+    },
     shopify429Attempts: rows.reduce((sum, row) => sum + (row.shopify429Attempts ?? 0), 0),
     rows,
   };
@@ -177,7 +218,9 @@ async function observe(start, slots) {
       }
     }));
   }
-  return { ...auditSlots({ start, slots, runs, results, expiredRuns, now: asOf }), readErrors };
+  const report = auditSlots({ start, slots, runs, results, expiredRuns, now: asOf });
+  if (readErrors.length) report.meetsThreshold = null;
+  return { ...report, readErrors };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

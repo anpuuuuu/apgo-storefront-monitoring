@@ -36,6 +36,7 @@ export function createStorefrontClient({
   baseUrl,
   fetchImpl = globalThis.fetch,
   userAgent = PROBE_USER_AGENT,
+  onResponse,
   timeoutMs = 15_000,
   rateLimitRetries = 2,
   backoffMs = 5_000,
@@ -69,6 +70,7 @@ export function createStorefrontClient({
         redirect: 'follow',
         headers: { 'user-agent': userAgent, accept: 'application/json', ...(cookie ? { cookie } : {}), ...headers },
       });
+      onResponse?.(response.url || base + path, response.status, method);
       absorb(response);
       const text = await response.text();
       let json = null;
