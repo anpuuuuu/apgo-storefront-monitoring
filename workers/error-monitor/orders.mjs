@@ -31,6 +31,7 @@ import { getState, logAlert, setState } from './db.mjs';
 import { readLimitedText } from './errors.mjs';
 import { bearerToken, secretMatches } from './security.mjs';
 import { sendTelegram } from './telegram.mjs';
+import { freshCheckout, recentCommerce } from '../shopify-completion.mjs';
 import { shouldAlertHeartbeat } from './uptime.mjs';
 import { STORE, buildAlert, duration, localTime } from '../alert-format.mjs';
 
@@ -144,15 +145,15 @@ export function trafficNote(traffic, nowMs, { maxAgeMinutes = 40, timeZone } = {
 export function orderGapAlert(site, evaluation, lastOrderAtMs, timeZone, traffic = null, nowMs = Date.now()) {
   return buildAlert({
     level: 'act',
-    title: `已经 ${duration(evaluation.ageMinutes * 60_000)}没有订单`,
+    title: `已经 ${duration(evaluation.ageMinutes * 60_000)}没收到新订单记录`,
     site: site.label,
     store: STORE.maybe,
     lines: [
       Number.isFinite(lastOrderAtMs)
-        ? `上一单是 ${localTime(lastOrderAtMs, timeZone)}。平时很少超过 ${duration(evaluation.thresholdMinutes * 60_000)}没单。`
+        ? `上次记录的下单时间是 ${localTime(lastOrderAtMs, timeZone)}。平时很少超过 ${duration(evaluation.thresholdMinutes * 60_000)}没单。`
         : '还没有收到过任何订单记录。',
       trafficNote(traffic, nowMs, { timeZone }),
-      '请用手机走一遍下单流程（到付款页为止），看看卡在哪一步。',
+      '请先核对 Shopify 后台和订单推送。若后台也没有新订单，再用手机检查到付款页。',
     ],
     atMs: nowMs,
     timeZone,
@@ -168,10 +169,10 @@ export function orderRecoveryAlert(site, lastOrderAtMs, previousOrderAtMs, timeZ
   const gap = Number.isFinite(previousOrderAtMs) ? lastOrderAtMs - previousOrderAtMs : null;
   return buildAlert({
     level: 'ok',
-    title: '订单恢复了',
+    title: '收到新订单记录了',
     site: site.label,
     store: STORE.fine,
-    lines: [`刚进来一单（${localTime(lastOrderAtMs, timeZone)}）${gap ? `，之前 ${duration(gap)}没有订单` : ''}。`],
+    lines: [`新记录的下单时间（${localTime(lastOrderAtMs, timeZone)}）${gap ? `，两笔记录相隔 ${duration(gap)}` : ''}。`],
     atMs: nowMs,
     timeZone,
   });
@@ -285,6 +286,44 @@ async function notifyThrottled(env, site, key, alert, nowMs, mode) {
   return true;
 }
 
+// A push-only stream has no negative heartbeat. Compare it with independent
+// positive evidence before claiming an order drought. Re-reading one sample
+// or seeing one delayed conversion must not declare the push source broken.
+async function checkPushEvidence(env, site, now, lastOrderAtMs, receivedAt, mode) {
+  const key = suffix => siteKey(site.id, suffix);
+  const [recent, shopify, prior] = await Promise.all([
+    getState(env.DB, key('ga4:realtime:commerce')), getState(env.DB, key('shopify:checkout-completion')),
+    getState(env.DB, key('orders:verification')),
+  ]);
+  // A duplicate or an older delivery changes the HTTP timestamp but is not
+  // evidence that new orders have resumed.
+  const last = lastOrderAtMs;
+  const ga = recentCommerce(recent, now, last + 5 * 60_000) === 'purchase';
+  const closed = freshCheckout(shopify, now) && shopify?.lastHour?.t >= last
+    && shopify.lastHour.completed > 0;
+  const evidence = ga ? recent.latest : closed ? shopify.end : null;
+  const next = prior?.last === last ? { ...prior } : { last, open: false };
+  if (!next.open && now - next.seen > 60 * 60_000) delete next.first;
+  if (prior?.open && last > prior.last && last > prior.first) {
+    await logAlert(env.DB, key('self-health'), 'orders_push_resumed', { receivedAt });
+  }
+  if (evidence && now - last >= 15 * 60_000) {
+    next.first ??= evidence;
+    if (!next.open && (evidence - next.first >= 15 * 60_000 || (closed && shopify.lastHour.completed >= 2))) {
+      next.open = true;
+      await logAlert(env.DB, key('self-health'), 'orders_push_disagree', { source: ga ? 'ga4' : 'shopify', receivedAt });
+      const alert = buildAlert({ level: 'watch', site: site.label, atMs: now,
+        title: '有成交记录，订单推送未跟上', store: '订单数据待核对',
+        lines: ['请先核对 Shopify 后台订单和订单推送 Flow。暂时无法用推送判断是否停单。'] });
+      await notifyThrottled(env, site, 'push-disagree', alert, now, mode);
+    }
+    next.seen = now;
+  }
+  if (prior || next.seen) await setState(env.DB, key('orders:verification'), next);
+  // A historical discrepancy cannot permanently suppress a later outage.
+  return Boolean(evidence || (next.open && now - next.seen <= 2 * 3_600_000));
+}
+
 export async function runOrderHeartbeat(env, site, nowMs = Date.now()) {
   const timeZone = site.orders?.timeZone || ORDER_LIMITS.timeZone;
   const mode = env.ORDERS_MODE === 'armed' ? 'armed' : 'observe';
@@ -310,6 +349,7 @@ export async function runOrderHeartbeat(env, site, nowMs = Date.now()) {
   const lastOrderAtMs = Math.max(...times);
   await setState(env.DB, lastKey, { createdAt: new Date(lastOrderAtMs).toISOString(), receivedAt: push.lastReceivedAt || null, checkedAt: new Date(nowMs).toISOString() });
 
+  const inconsistent = await checkPushEvidence(env, site, nowMs, lastOrderAtMs, push.lastReceivedAt, mode);
   const evaluation = evaluateOrderGap({
     lastOrderAtMs,
     nowMs,
@@ -328,16 +368,17 @@ export async function runOrderHeartbeat(env, site, nowMs = Date.now()) {
      order stayed at Wed 17:55, because it only asked whether the gap was under
      a threshold that had itself grown. */
   const resumed = state.open && Number.isFinite(Number(state.lastOrderAtMs)) && lastOrderAtMs > Number(state.lastOrderAtMs);
-  if (shouldAlertHeartbeat(evaluation.severity, state, nowMs, ORDER_LIMITS.realertMs)) {
+  if (inconsistent) return { ok: true, mode, status: 'check_push_evidence' };
+  if (!state.open && shouldAlertHeartbeat(evaluation.severity, state, nowMs, ORDER_LIMITS.realertMs)) {
     await logAlert(env.DB, siteKey(site.id, 'layer4'), mode === 'armed' ? 'orders_gap' : 'would_alert', { rule: 'orders_gap', ...detail });
     if (mode === 'armed') {
       const alert = orderGapAlert(site, evaluation, lastOrderAtMs, timeZone, traffic, nowMs);
       await sendTelegram(env, alert.text, { silent: alert.silent });
     }
-    await setState(env.DB, alertKey, { open: true, severity: evaluation.severity, lastAlertMs: nowMs, lastOrderAtMs });
+    await setState(env.DB, alertKey, { open: true, notified: mode === 'armed', severity: evaluation.severity, lastAlertMs: nowMs, lastOrderAtMs });
   } else if (resumed) {
     await logAlert(env.DB, siteKey(site.id, 'layer4'), mode === 'armed' ? 'orders_recovery' : 'would_recover', { rule: 'orders_gap', ...detail });
-    if (mode === 'armed') {
+    if (mode === 'armed' && state.notified) {
       const alert = orderRecoveryAlert(site, lastOrderAtMs, Number(state.lastOrderAtMs), timeZone, nowMs);
       await sendTelegram(env, alert.text, { silent: alert.silent });
     }

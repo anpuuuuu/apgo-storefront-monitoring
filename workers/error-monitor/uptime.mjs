@@ -1,5 +1,6 @@
 import { HEARTBEAT_CRITICAL_LIMITS, HEARTBEAT_LIMITS, LIMITS, SITES, UPTIME_TARGETS, siteKey } from './config.mjs';
 import { getState, listHeartbeats, logAlert, setState, writeHeartbeat } from './db.mjs';
+import { checkCoreHealth } from './core-health.mjs';
 import { sendTelegram } from './telegram.mjs';
 import { STORE, buildAlert, duration, localTime } from '../alert-format.mjs';
 
@@ -106,8 +107,8 @@ export function blindAlert(event, { label, state, nowMs = Date.now(), details = 
       site: label,
       store: '店铺仍有第 1 层看着',
       lines: [
-        `${names}没有按时回报。通常是 GitHub 的服务器出了问题，等它恢复就会自动接上。`,
-        '网站和购物车仍有第 1 层每 5 分钟检查一次；没收到它的告警，就代表网站是好的。',
+        `${names}没有按时回报。请核对排程和最近一次执行结果。`,
+        '第 1 层仍在检查首页和购物车。结账是否正常还需单独确认。',
       ],
       atMs: nowMs,
       details,
@@ -130,10 +131,10 @@ export function blindAlert(event, { label, state, nowMs = Date.now(), details = 
     level: 'ok',
     title: '监控恢复了',
     site: label,
-    store: STORE.fine,
+    store: '监控已重新回报',
     lines: [
       `${names}恢复回报，停了 ${duration(nowMs - state.sinceMs)}（${since} 起）。`,
-      '这段时间网站如果真的出过问题，第 1 层会另外通知你。',
+      '这段时间未测到的购物步骤仍需核对。',
     ],
     atMs: nowMs,
     details,
@@ -229,13 +230,14 @@ export function evaluateUptimeSample(previous, sample, now, limits = LIMITS) {
     // Before throttle backoff existed, a 429 could open a storefront incident.
     // Close that legacy state silently so the first successful probe after
     // deployment does not announce a misleading storefront recovery.
-    const legacyThrottleIncident = state.incidentOpen && isThrottledSample(state.lastSample || {});
+    const legacyThrottleIncident = state.incidentOpen && !state.confirmedDown && isThrottledSample(state.lastSample || {});
     if (state.incidentOpen && !legacyThrottleIncident) events.push('recovery');
     state.failures = 0;
     state.throttled = 0;
     state.throttleEpisodeOpen = false;
     state.nextProbeAtMs = 0;
     state.incidentOpen = false;
+    state.confirmedDown = false;
   } else if (isThrottledSample(sample)) {
     if (!state.throttleEpisodeOpen) state.throttleEpisodesSinceDigest += 1;
     state.throttleEpisodeOpen = true;
@@ -257,6 +259,7 @@ export function evaluateUptimeSample(previous, sample, now, limits = LIMITS) {
     if (state.failures >= limits.failureThreshold && canAlert) {
       events.push('down');
       state.incidentOpen = true;
+      state.confirmedDown = true;
       state.lastAlertMs = now;
     }
   }
@@ -274,25 +277,64 @@ export function evaluateUptimeSample(previous, sample, now, limits = LIMITS) {
     state.slowIncidentOpen = false;
   }
 
+  state.lastSample = sample;
   return { state, events };
 }
 
-async function updateTargetState(env, sample, siteSamples = []) {
-  const key = `uptime:${sample.id}`;
-  const site = SITES.find((entry) => sample.id.startsWith(`${entry.id}:`));
-  const label = site?.label || sample.id.split(':')[0];
-  const layer = siteKey(site?.id || 'unknown', 'layer1');
-  const now = Date.now();
-  const { state, events } = evaluateUptimeSample(await getState(env.DB, key), sample, now);
+// Keep per-target samples, but page once for a site-wide incident. A
+// throttled/skipped member is still outstanding until actually measured.
+async function updateSiteState(env, site, siteSamples, now) {
+  const label = site.label;
+  const layer = siteKey(site.id, 'layer1');
+  const checks = await Promise.all(siteSamples.map(async sample => {
+    const key = 'uptime:' + sample.id;
+    const previous = await getState(env.DB, key);
+    const step = sample.skipped ? { state: previous || {}, events: [] } : evaluateUptimeSample(previous, sample, now);
+    return { key, sample, ...step };
+  }));
+  const down = checks.filter(c => c.events.includes('down'));
+  const recovered = checks.filter(c => c.events.includes('recovery'));
+  const affected = checks.filter(c => c.state.incidentOpen);
+  const owner = siteKey(site.id, 'layer1:affected');
+  const earlier = await getState(env.DB, owner);
+  if (down.length || recovered.length || earlier?.ids?.length) {
+    const names = [...new Set([...(earlier?.ids || []), ...affected.map(c => c.sample.id), ...recovered.map(c => c.sample.id)])];
+    // Even the member that recovered first may now be throttled again.
+    // Keep the group pending until all of its current samples are usable.
+    const complete = !affected.length && names.every(id => checks.some(c =>
+      c.sample.id === id && !c.sample.skipped && c.sample.ok));
+    if ((down.length && !earlier?.notified) || (complete && earlier?.notified)) {
+      const entries = complete ? checks.filter(c => names.includes(c.sample.id)) : down;
+      const primary = entries[0];
+      let alert;
+      if (entries.length > 1) {
+        const items = entries.map(c => targetName(c.sample.id)).join('和');
+        alert = buildAlert({ level: complete ? 'ok' : 'act', site: label,
+          title: items + (complete ? '恢复了' : '打不开'), atMs: now,
+          store: complete ? '网站检查恢复' : STORE.broken,
+          lines: [complete ? '受影响的项目都已重新测到成功结果。' : '请用手机打开首页和购物车，并检查 Shopify 后台。'],
+          details: entries.map(c => c.sample.id + ' ' + (c.sample.skipped ? 'backoff' : 'HTTP ' + c.sample.status)),
+        });
+      } else {
+        const props = { label, sample: primary.sample, failures: primary.state.failures, nowMs: now };
+        alert = complete ? layer1RecoveryAlert(props) : layer1DownAlert(props);
+      }
+      await sendTelegram(env, alert.text, { silent: alert.silent });
+    }
+    if (down.length || recovered.length || complete) await setState(env.DB, owner, {
+      ids: complete ? [] : names, notified: !complete && Boolean(down.length || earlier?.notified),
+    });
+  }
+  for (const check of checks) {
+    if (!check.sample.skipped) await saveTargetState(env, site, siteSamples, layer, label, now, check);
+  }
+}
 
+async function saveTargetState(env, site, siteSamples, layer, label, now, { key, sample, state, events }) {
   for (const event of events) {
     if (event === 'recovery') {
-      const alert = layer1RecoveryAlert({ label, sample, nowMs: now });
-      await sendTelegram(env, alert.text, { silent: alert.silent });
       await logAlert(env.DB, layer, 'recovery', sample);
     } else if (event === 'down') {
-      const alert = layer1DownAlert({ label, sample, failures: state.failures, nowMs: now });
-      await sendTelegram(env, alert.text, { silent: alert.silent });
       await logAlert(env.DB, layer, 'down', { ...sample, failures: state.failures });
     } else if (event === 'throttled') {
       const cart = siteSamples.find((entry) => entry.id === `${site.id}:cart-api`);
@@ -319,7 +361,6 @@ async function updateTargetState(env, sample, siteSamples = []) {
     }
   }
 
-  state.lastSample = sample;
   await setState(env.DB, key, state);
 }
 
@@ -420,6 +461,8 @@ export async function runScheduledUptime(env, scheduledTime) {
   if (!dedupe.meta?.changes) return { duplicate: true, samples: [] };
 
   const now = Date.now();
+  try { await checkCoreHealth(env, scheduledTime); }
+  catch { console.error(JSON.stringify({ event: 'core_health_check_failed', scheduledTime })); }
   const samples = await Promise.all(UPTIME_TARGETS.map(async (target) => {
     const state = await getState(env.DB, `uptime:${target.id}`);
     if (shouldSkipUptimeProbe(state, now)) {
@@ -443,13 +486,14 @@ export async function runScheduledUptime(env, scheduledTime) {
        (scheduled_time, target, ok, http_status, latency_ms, error)
        VALUES (?1, ?2, ?3, ?4, ?5, ?6)`
     ).bind(scheduledTime, sample.id, sample.ok ? 1 : 0, sample.status, sample.latencyMs, sample.error).run();
-    const siteSamples = samples.filter((entry) => entry.id.startsWith(`${sample.id.split(':')[0]}:`));
-    await updateTargetState(env, sample, siteSamples);
   }
 
   for (const site of SITES) {
     const siteSamples = samples.filter((sample) => sample.id.startsWith(`${site.id}:`));
-    if (siteSamples.length) await writeHeartbeat(env.DB, site.id, 'layer1', 'cloudflare-cron', 'ok', { scheduledTime, samples: siteSamples });
+    if (siteSamples.length) {
+      await updateSiteState(env, site, siteSamples, now);
+      await writeHeartbeat(env.DB, site.id, 'layer1', 'cloudflare-cron', 'ok', { scheduledTime, samples: siteSamples });
+    }
   }
   await checkStaleHeartbeats(env);
   await env.DB.batch([

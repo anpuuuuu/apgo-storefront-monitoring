@@ -99,7 +99,8 @@ export async function observeCheckout(env, clock = Date.now) {
   };
   const conflictingPurchase = recent?.purchases > 0 && recent.latest >= row.t && recent.latest <= now;
   record.status = conflictingPurchase ? 'sales_observed'
-    : verification?.open ? 'orders_disputed' : classify(record);
+    : verification?.open && verification.last === Date.parse(last?.createdAt)
+      && now >= verification.seen && now - verification.seen <= 2 * hour ? 'orders_disputed' : classify(record);
   record.by100 = record.status === 'review' && record.elapsedSeconds <= 6000;
   const [insert] = await db.batch([
     db.prepare(`INSERT INTO state (key, value, updated_at) VALUES (?1, ?2, datetime('now'))

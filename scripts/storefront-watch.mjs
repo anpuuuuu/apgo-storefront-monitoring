@@ -19,12 +19,10 @@ import throttles from './probe-throttles.cjs';
 import { discoverAdTargets } from './discover-ad-targets.mjs';
 import { createStorefrontClient, probeProduct, snapshotHandles } from './checkout-probe-lib.mjs';
 import {
-  BROKEN,
+  assessWatch,
   appendWatchLog,
   OK,
   judgeProbe,
-  judgeRun,
-  nextWatchState,
   pickHandles,
   watchAlert,
   watchRecoveryAlert,
@@ -116,6 +114,7 @@ const handles = pickHandles(allHandles, {
   canaries: Number(settings.canaries) || 1,
   rotating: Number(settings.rotating) || 1,
   runIndex,
+  recheck: previous?.recheck,
 });
 
 if (!handles.length) {
@@ -158,8 +157,9 @@ for (const handle of handles) {
   results.push({ handle, title: product.title, probe, judgement: judgeProbe(probe) });
 }
 
-const verdict = judgeRun(results.map((entry) => entry.judgement));
 const nowMs = Date.now();
+const { verdict, shouldAlert, recovered, next, confirmed, coverageChanged } =
+  assessWatch(previous, results, nowMs, settings, gone);
 const mode = settings.mode || 'observe';
 const http429 = throttles.combine(samples.map(s => s.summary()));
 const summary = {
@@ -183,9 +183,6 @@ if (dryRun) {
   process.exit(0);
 }
 
-const { shouldAlert, recovered, next, confirmed } = nextWatchState(previous, verdict, nowMs, settings);
-await setState(STATE_KEY, next);
-
 if (gone.length) {
   const cached = await getState(HANDLES_KEY);
   if (Array.isArray(cached?.handles)) {
@@ -202,10 +199,10 @@ await setState(LOG_KEY, appendWatchLog(await getState(LOG_KEY), {
   status: verdict.status,
   measured: verdict.measured,
   broken: verdict.broken,
-}));
+}, { capHours: 48, slotMinutes: 5 }));
 console.log(JSON.stringify({ ...summary, consecutive: next.consecutive, confirmed, shouldAlert, recovered }));
 
-if (shouldAlert) {
+if (shouldAlert && !previous?.notified) {
   await logAlert('layer4', mode === 'armed' ? 'business_alert' : 'would_alert', {
     rule: 'synthetic_checkout_broken',
     mode,
@@ -223,18 +220,24 @@ if (shouldAlert) {
       siteLabel: site.alertLabel || site.name || '',
       runUrl: process.env.RUN_URL || '',
     }));
+    next.notified = true;
   }
+} else if (coverageChanged) {
+  await logAlert('layer4', 'coverage_changed', { rule: 'synthetic_checkout_broken', results: summary.results });
 } else if (recovered) {
   await logAlert('layer4', 'recovery', { rule: 'synthetic_checkout_broken', results: summary.results });
-  if (mode === 'armed') {
+  if (mode === 'armed' && previous?.notified) {
     await telegram(watchRecoveryAlert({ results, brokenSince: previous?.brokenSince, nowMs, siteLabel: site.alertLabel || site.name || '', runUrl: process.env.RUN_URL || '' }));
   }
 }
 
+// Never persist a successful notification before Telegram has accepted it.
+await setState(STATE_KEY, next);
+
 /* The heartbeat carries the verdict so /health and the Dispatcher can see the
    watch is both running and passing, not merely running. */
 await heartbeat('watch', {
-  status: verdict.status === BROKEN && mode === 'armed' ? 'error' : 'ok',
+  status: verdict.status === OK ? 'ok' : 'error',
   mode,
   verdict: verdict.status,
   measured: verdict.measured,
@@ -242,6 +245,3 @@ await heartbeat('watch', {
   consecutive: next.consecutive,
   handles,
 });
-
-if (verdict.status === OK) process.exit(0);
-process.exit(0);

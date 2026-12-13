@@ -116,6 +116,10 @@ async function cartJson(page) {
   return cartRequest(page, '/cart.js', { cache: 'no-store' });
 }
 
+function emptyCart(cart) {
+  return cart?.item_count === 0 && Array.isArray(cart.items) && cart.items.length === 0;
+}
+
 function cartSignature(cart) {
   // Discount/gift apps can re-key a Shopify cart line while recalculating it.
   // That internal key is not customer-visible and must not keep an otherwise
@@ -264,17 +268,36 @@ async function clickCartAdd(page, button, { expectedVariantId, timeoutMs = 20_00
       await expect(commitButton).toBeEnabled({ timeout: timeoutMs });
     }
 
-    const responsePromise = page.waitForResponse((response) => {
-      try {
-        const url = new URL(response.url());
-        return url.pathname === '/cart/add.js' && response.request().method() === 'POST';
-      } catch (_) {
-        return false;
+    const before = page.url();
+    const matches = request => {
+      const url = new URL(request.url());
+      return request.method() === 'POST' && url.origin === new URL(before).origin
+        && /\/cart\/add(?:\.js)?\/?$/.test(url.pathname);
+    };
+    let requested = false, clicked = false;
+    const track = request => { if (matches(request)) requested = true; };
+    page.on('request', track);
+    let response;
+    try {
+      [response] = await Promise.all([
+        page.waitForResponse(res => matches(res.request()) && res.url().split('?')[0].endsWith('/cart/add.js'),
+          { timeout: timeoutMs }),
+        commitButton.click().then(() => { clicked = true; }),
+      ]);
+    } catch (error) {
+      // A slow response, different form action or failed click cannot prove a dead button.
+      if (!expectedVariantId || !clicked || requested || error.name !== 'TimeoutError'
+        || page.isClosed() || page.url() !== before) throw error;
+      await assertNoAccessChallenge(page, 'add to cart');
+      if (await page.locator('[data-apgo-cc-sold-out]:visible, button:has-text("Sold out"):visible').count()) {
+        throw new TestConfigStaleError('product became unavailable before the cart request');
       }
-    }, { timeout: timeoutMs });
-
-    await commitButton.click();
-    const response = await responsePromise;
+      const observed = await cartJson(page);
+      if (requested || page.url() !== before || !emptyCart(observed)) throw error;
+      throw new Error('ADD_CLICK_NO_REQUEST: clicked enabled button, no add POST and cart still empty', { cause: error });
+    } finally {
+      page.off('request', track);
+    }
     lastStatus = response.status();
     const text = await response.text();
     if (lastStatus === 429) {
@@ -403,6 +426,7 @@ module.exports = {
   resourceFailuresFor,
   clearCart,
   cartJson,
+  emptyCart,
   addItems,
   clickCartAdd,
   waitsForMobileConfirm,

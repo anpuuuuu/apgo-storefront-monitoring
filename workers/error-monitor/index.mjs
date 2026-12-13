@@ -7,6 +7,7 @@ import { receiveOrderEvent, runOrderHeartbeat } from './orders.mjs';
 import { runShopifyMonitor } from './shopify-monitor.mjs';
 import { observeCheckout } from './checkout-review.mjs';
 import { receiveCheckoutHours, receiveHumanHours } from './shopify-checkout-hours.mjs';
+import { coreHealthRow, receiveCoreResult } from './core-health.mjs';
 import { runAbandonedObservation } from './shopify-abandoned.mjs';
 
 function json(value, status = 200, headers = {}) {
@@ -48,6 +49,8 @@ async function health(env) {
       return row ? { ...row, layer, storageKey: row.layer, legacyFallback: row.layer === layer } : { layer, missing: true, stale: true };
     }),
   }));
+  const core = await coreHealthRow(env, now);
+  if (core) sites.find(site => site.siteId === 'apgo-my')?.layers.push(core);
   const ok = sites.every((site) => {
     const layer1 = site.layers.find((row) => row.layer === 'layer1');
     return Boolean(layer1 && !layer1.stale && layer1.status === 'ok');
@@ -82,6 +85,7 @@ export default {
     if (url.pathname === '/heartbeat' && request.method === 'POST') return heartbeat(request, env);
     if (url.pathname === '/shopify/checkout-human') return receiveHumanHours(request, env);
     if (url.pathname === '/shopify/checkout-hours') return receiveCheckoutHours(request, env);
+    if (url.pathname === '/core-result') return receiveCoreResult(request, env);
     if (url.pathname === '/orders/event') return receiveOrderEvent(request, env);
     if (url.pathname === '/beacon' || url.pathname === '/') return receiveError(request, env);
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders(request.headers.get('origin') || '') });

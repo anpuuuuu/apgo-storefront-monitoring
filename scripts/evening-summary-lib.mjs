@@ -52,6 +52,7 @@ const PART_NAMES = {
   layer3: '网页错误收集',
   layer4: '业务指标',
   watch: '结账探测',
+  core: '手机购物流程',
 };
 
 /* Wording rules carried over from the first version, because they are what
@@ -101,15 +102,17 @@ export function eveningSummaryAlert({ label, reportDate, cutoffLabel, counts, or
           : shopify.status === 'abnormal' && !shopify.active ? '偏低，等待复查。' : '');
   if (shopify?.active) completionState = { ...shopify, status: fresh ? shopify.status : 'unknown' };
   const lastCheck = Date.parse(completionState?.checkedAt);
-  const pending = completionState?.active && (completionState.status === 'unknown'
+  const pending = completionState?.active && (completionState.awaitingVerification || completionState.status === 'unknown'
     || !Number.isFinite(lastCheck) || nowMs - lastCheck > 90 * 60_000);
   const healthy = health.monitoringOperational && health.checksPassing && !completionState?.active && !late && !inconclusive && shopify?.status !== 'abnormal';
-  const store = !health.checksPassing
+  const store = !health.monitoringOperational && !failedParts.length
+    ? '部分检查暂无有效结果'
+    : !health.checksPassing
     ? '有检查没通过'
     : completionState?.active
       ? pending ? '结账完成率待确认' : '结账完成率偏低还在持续'
       : late ? 'Shopify 结账数据延迟' : inconclusive ? '结账完成率暂无法判断' : shopify?.status === 'abnormal' ? '结账完成率待复查'
-        : !health.monitoringOperational ? '店铺正常，部分监控晚了' : STORE.fine;
+        : !health.monitoringOperational ? '部分监控晚了' : STORE.fine;
   const day = `${reportDate.slice(4, 6)}/${reportDate.slice(6, 8)}`;
   return buildAlert({
     level: healthy ? 'ok' : 'watch',
@@ -123,8 +126,9 @@ export function eveningSummaryAlert({ label, reportDate, cutoffLabel, counts, or
       `GA4 今天截至 ${cutoffLabel}：开始结账 ${checkout} 次、购买 ${purchase} 次，事件完成率 ${percent(completion)}。`,
       formatAbandonedCount(abandoned, cutoffLabel),
       formatLayer1ProbeSummary(layer1Probes),
-      `监控：${late ? 'Shopify 报表晚了' : health.monitoringOperational ? '都在正常运行' : `${latePart.join('、') || '部分'}晚了`}；检查：${health.checksPassing ? '全部通过' : `没通过的有 ${failedParts.join('、') || '（读不到是哪一项）'}`}。`,
-      pending ? '上次结账完成率偏低，目前证据不足，尚未确认恢复。'
+      `监控：${late ? 'Shopify 报表晚了' : health.monitoringOperational ? '都在正常运行' : `${latePart.join('、') || '部分'}晚了`}；检查：${health.checksPassing ? '全部通过' : failedParts.length ? `没通过的有 ${failedParts.join('、')}` : '缺少有效结果'}。`,
+      completionState?.awaitingVerification ? '完成数和订单推送仍待核对。'
+        : pending ? '上次结账完成率偏低，目前证据不足，尚未确认恢复。'
         : completionState?.active ? '「结账完成率偏低」的提醒还在持续。' : '',
     ],
     atMs: nowMs,

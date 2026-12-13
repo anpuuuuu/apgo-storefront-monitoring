@@ -38,6 +38,7 @@ import {
   watchVerdictLine,
 } from './ga4-anomaly-lib.mjs';
 import { shopifyPrimary } from '../workers/shopify-completion.mjs';
+import { sampleRecentCommerce } from './recent-commerce.mjs';
 import { investigate } from './investigator.mjs';
 
 const validateOnly = process.env.VALIDATE_GA4 === 'true';
@@ -65,6 +66,16 @@ const completionSettings = settings.checkout_completion || {};
 const rolling = (slot) => rollingWindowEndingAt(slot, {
   durationMinutes: Number(completionSettings.window_minutes) || 120, timeZone,
 });
+// Separate from settled GA4. Keep only the latest aggregate and never let
+// unavailable realtime data stop the regular, delayed funnel checks.
+if (!validateOnly && !simulated) {
+  try {
+    const recent = await sampleRecentCommerce(ga).catch(() => null);
+    await setState('ga4:realtime:commerce', recent || { checkedAt: new Date().toISOString(), unavailable: true });
+  } catch {
+    console.warn(JSON.stringify({ event: 'recent_commerce_unavailable' }));
+  }
+}
 const frontier = await ga('runReport', {
   dateRanges: [{ startDate: 'yesterday', endDate: 'today' }],
   dimensions: [{ name: 'dateHourMinute' }],
@@ -106,7 +117,7 @@ coverage.checkedAt = appendCoverage(coverage.checkedAt, checkedAt);
 if (!slots.length) {
   await setState('ga4:realtime:coverage', coverage);
   const idle = { kind: 'realtime', event: 'no_new_slot', newest: newest.key, frontier };
-  if (stalled || nowMs - Date.parse(cursor?.checkedAt) > 90 * 60_000) idle.status = 'error';
+  if (stalled || nowMs - Date.parse(cursor?.checkedAt) >= 60 * 60_000) idle.status = 'error';
   await heartbeat('layer4', idle);
   console.log(JSON.stringify(idle));
   process.exit(0);
@@ -191,7 +202,7 @@ async function updateRule(rule, abnormal, detail, ruleWindow, historical, ruleMo
   if (next.duplicate) return { rule, window: ruleWindow.key, duplicate: true, recorded: false };
   next.detail = detail;
   const schedule = settings.realert_schedule_hours || settings.realert_hours;
-  const shouldRecord = shouldRecordAlert(previous, confirmed, now, schedule);
+  const shouldRecord = !previous.notified && shouldRecordAlert(previous, confirmed, now, schedule);
 
   if (shouldRecord) {
     next.active = true;
@@ -200,7 +211,7 @@ async function updateRule(rule, abnormal, detail, ruleWindow, historical, ruleMo
     next.firstAlertedAt = previous.active ? previous.firstAlertedAt : new Date(now).toISOString();
     const kind = ruleMode === 'armed' ? 'business_alert' : 'would_alert';
     await logAlert('layer4', kind, { rule, mode: ruleMode, alertCount: next.alertCount, abnormalSince: next.abnormalSince, ...detail });
-    if (ruleMode === 'armed') {
+    if (ruleMode === 'armed' && !previous.notified) {
       const evidenceEvent = rule.startsWith('begin_checkout') || rule === 'checkout_completion_drop' || rule === 'purchase_tracking_gap' ? 'add_to_cart' : 'view_item';
       const screensLine = await screensEvidence(evidenceEvent, ruleWindow);
       /* Never gates the alert, only the wording -- the same rule the order
@@ -219,6 +230,7 @@ async function updateRule(rule, abnormal, detail, ruleWindow, historical, ruleMo
         probeLine,
         runUrl: process.env.RUN_URL || '',
       }));
+      next.notified = true;
       // First page only: walk the products shoppers are adding right now
       // through cart + shipping rates and post the evidence.
       // Never throws; a slow store cannot delay the alert itself.
@@ -233,7 +245,7 @@ async function updateRule(rule, abnormal, detail, ruleWindow, historical, ruleMo
     const startedAt = previous.abnormalSince || previous.firstAlertedAt;
     const lasted = durationText(startedAt, now);
     await logAlert('layer4', 'recovery', { rule, lasted, ...detail });
-    if (ruleMode === 'armed') {
+    if (ruleMode === 'armed' && previous.notified) {
       await telegram(businessRecoveryAlert({
         rule,
         site: site.alertLabel || site.name || site.id,
@@ -244,6 +256,7 @@ async function updateRule(rule, abnormal, detail, ruleWindow, historical, ruleMo
         runUrl: process.env.RUN_URL || '',
       }));
     }
+    next.notified = false;
     next.alertCount = 0;
     next.firstAlertedAt = null;
   }
@@ -333,9 +346,15 @@ async function judge(window, historical, current, baseline, completionWindow, co
   await check('ga4_collection_zero',
     zeroSignal(current.page_view, storefrontHealthy && baseline.page_view >= settings.page_view_min_median),
     { current: { page_view: current.page_view }, baseline: { page_view: baseline.page_view }, storefrontHealthy });
+  // A quiet campaign with almost no product views cannot establish a broken
+  // button. Hold an open incident until actual add events resume.
+  const requiredViews = Math.max(settings.add_to_cart_min_product_views,
+    Math.ceil(baseline.view_item * settings.add_to_cart_min_view_ratio));
   await check('add_to_cart_zero',
-    zeroSignal(current.add_to_cart, baseline.add_to_cart >= settings.add_to_cart_min_median),
-    { current: { add_to_cart: current.add_to_cart }, baseline: { add_to_cart: baseline.add_to_cart } });
+    zeroSignal(current.add_to_cart, baseline.add_to_cart >= settings.add_to_cart_min_median
+      && current.view_item >= requiredViews),
+    { current: { add_to_cart: current.add_to_cart, view_item: current.view_item },
+      baseline: { add_to_cart: baseline.add_to_cart, view_item: baseline.view_item }, requiredViews });
   await check('begin_checkout_zero',
     zeroSignal(current.begin_checkout, current.add_to_cart >= settings.begin_checkout_current_atc_min
       && baseline.begin_checkout >= settings.begin_checkout_min_median),
