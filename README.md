@@ -1,8 +1,10 @@
 # APGO Central Storefront Monitoring
 
+[店面監控計劃與驗收進度](docs/MONITORING-PLAN.md) · [結帳異常離線回放](docs/CHECKOUT-DETECTION-AUDIT.md)
+
 公开中央 Repo：`anpuuuuu/apgo-storefront-monitoring`。目标是约 10 分钟内确认整站/API 故障、每日与每次 Theme 更新后验证真实购物路径，并用 GA4 检查业务漏斗。配置与状态从第一天使用 Site Namespace；首个站点为 `apgo-my`。
 
-**当前：部分 Live（2026-09-03 18:09 MYT）**。中央正式接管 Layer 2 与网站自检/Layer 3 Self-test；Layer 1/3 仍由原 Worker 服务。GA4 暂留旧 Theme Repo，中央 Layer 4 暂停且不计为验收通过。具体归属、证据及回退见 [切换记录](docs/CUTOVER-LAYER23.md)。
+**2026-09-03 18:09 MYT 的历史切换记录（部分 Live）**。中央正式接管 Layer 2 与网站自检/Layer 3 Self-test；Layer 1/3 仍由原 Worker 服务。GA4 暂留旧 Theme Repo，中央 Layer 4 暂停且不计为验收通过。具体归属、证据及回退见 [切换记录](docs/CUTOVER-LAYER23.md)。
 
 | Layer | 负责内容 | 频率 | 执行位置 |
 |---|---|---|---|
