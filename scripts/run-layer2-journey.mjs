@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
+import throttles from './probe-throttles.cjs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 
@@ -53,7 +54,7 @@ function findAnnotations(node, found = []) {
   if (!node || typeof node !== 'object') return found;
   if (Array.isArray(node.annotations)) {
     for (const annotation of node.annotations) {
-      if (annotation?.type) found.push({ type: String(annotation.type), description: String(annotation.description || '').slice(0, 300) });
+      if (annotation?.type) found.push({ type: String(annotation.type), description: String(annotation.description || '').slice(0, annotation.type === throttles.tag ? 1024 : 300) });
     }
   }
   for (const value of Object.values(node)) {
@@ -113,7 +114,8 @@ async function runAttempt(number) {
     status: exitCode === 0 ? 'passed' : 'failed',
     classification: classifyError(error, exitCode),
     error: String(error || (exitCode === 0 ? '' : `Playwright exited ${exitCode}`)).replace(/\s+/g, ' ').slice(0, 800),
-    notes,
+    ...(process.env.MONITOR_SUITE === 'core' ? { http429: throttles.readNotes(notes) } : {}),
+    notes: notes.filter(n => n.type !== throttles.tag),
   };
 }
 

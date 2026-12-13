@@ -1,6 +1,7 @@
 const { test: base, expect } = require('@playwright/test');
 const fs = require('node:fs');
 const path = require('node:path');
+const throttles = require('../scripts/probe-throttles.cjs');
 
 const config = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'config', 'sites.json'), 'utf8'));
 const requestedSite = process.env.MONITOR_SITE || '';
@@ -37,6 +38,8 @@ const test = base.extend({
   monitorPage: async ({ page, context }, use, testInfo) => {
     const consoleLog = [];
     const networkLog = [];
+    const source = monitorSuite === 'core' && sites.find(site => site.id === 'apgo-my');
+    const limits = source && throttles.tracker(source.baseUrl, source.expected.checkoutHostPattern);
     const resourceFailures = new Map();
     resourceFailuresByPage.set(page, resourceFailures);
     // Runs before every storefront document. The window marker is used by the
@@ -62,6 +65,7 @@ const test = base.extend({
       }
     });
     page.on('response', (response) => {
+      if (limits) limits.record(response.url(), response.status(), response.request().method(), response.request().resourceType());
       if (response.status() >= 400) networkLog.push(`${response.status()} ${response.request().method()} ${response.url()}`);
       if (response.status() >= 400 && response.request().resourceType() === 'image') {
         resourceFailures.set(response.url(), `HTTP ${response.status()}`);
@@ -80,7 +84,12 @@ const test = base.extend({
       }
       return route.continue();
     });
-    await use(page);
+    try {
+      await use(page);
+    } finally {
+      // Include cart cleanup but not the diagnostic fetch on a failing test.
+      if (limits) testInfo.annotations.push({ type: throttles.tag, description: JSON.stringify(limits.summary()) });
+    }
     if (testInfo.status !== testInfo.expectedStatus) {
       await testInfo.attach('console.log', { body: Buffer.from(consoleLog.join('\n')), contentType: 'text/plain' });
       await testInfo.attach('network.log', { body: Buffer.from(networkLog.join('\n')), contentType: 'text/plain' });

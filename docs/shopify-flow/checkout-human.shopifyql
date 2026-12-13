@@ -1,0 +1,6 @@
+FROM sessions
+SHOW sessions_that_reached_checkout
+WHERE human_or_bot_session = 'human'
+TIMESERIES hour
+SINCE startOfHour(-48h) UNTIL now
+ORDER BY hour ASC
