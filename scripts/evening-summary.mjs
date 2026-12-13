@@ -100,7 +100,7 @@ const reportEndMs = cutoffStamp.endsWith('2400')
   ? minuteToMs(`${propertyMinuteNow(reportStartMs + 30 * 60 * 60_000, timeZone).slice(0, 8)}0000`, timeZone)
   : minuteToMs(cutoffStamp, timeZone);
 
-const [report, healthResponse, orderLog, completionState, abandoned, layer1Probes] = await Promise.all([
+const [report, healthResponse, orderLog, completionState, abandoned, layer1Probes, shopify] = await Promise.all([
   ga('runReport', {
     dateRanges: [{ startDate: gaDate(reportDate), endDate: gaDate(reportDate) }],
     dimensions: [{ name: 'dateHourMinute' }, { name: 'eventName' }],
@@ -113,6 +113,7 @@ const [report, healthResponse, orderLog, completionState, abandoned, layer1Probe
   getState('ga4:realtime:checkout_completion_drop'),
   dailyAbandonedCount(),
   dailyLayer1ProbeSummary(reportStartMs, reportEndMs),
+  getState('shopify:checkout-completion'),
 ]);
 const healthPayload = await healthResponse.json().catch(() => null);
 if (!healthPayload?.sites) throw new Error(`Worker health unreadable: HTTP ${healthResponse.status}`);
@@ -128,6 +129,7 @@ const summaryAlert = eveningSummaryAlert({
   orders,
   health,
   completionState,
+  shopify,
   abandoned,
   layer1Probes,
   timeZone,

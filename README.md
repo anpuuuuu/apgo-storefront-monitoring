@@ -157,7 +157,7 @@ V2 只保留每天 MYT 09:37 与每次 `main` 更新后的巡检；旧 Workflow 
 - ATC：同期中位数 ≥8、连续两个窗口 add_to_cart=0。
 - Checkout：当前 ATC ≥5、同期 Checkout ≥2、连续两个窗口 Checkout=0。 2026-09-15 00:46 / 07:16 MYT 两次触发（ATC 5 / 7）经店主确认是真实事件：广告商品的 free shipping 被误关，顾客加购后不结账——**不要用「Shopify 最近有别的订单」压掉这条**，别的商品有人下单不能证明广告商品的结账没坏（#58 曾这么做，已回退）。
 - 「连续两个窗口」要求样本相邻。相隔超过 45 分钟或数据不足会中断连续计数。日报以实际判断过的业务时段计算覆盖率，低于 80% 记 `REALTIME_COVERAGE_LOW`。另列排程执行覆盖率。仅有旧版执行时间的记录和迁移首个不完整日期不参与业务覆盖判断。
-- 结账完成率用 2 小时滚动窗口。解除时需至少 15 次开始结账、同期基线至少 8 次、至少 14 个有效基线日、完整数据及完成率回到平时的 50% 或以上。样本不足时保留待确认。另见 [Shopify Flow 静默采集](docs/shopify-flow/README.md)。
+- 结账完成率用 2 小时滚动窗口。解除时需至少 15 次开始结账、同期基线至少 8 次、至少 14 个有效基线日、完整数据及完成率回到平时的 50% 或以上。样本不足时保留待确认。APGO MY 优先用 Shopify 工作阶段，每半小时接收报表。新鲜数据不足时由 GA4 备援，未解除的事件保留原来源。详见 [Shopify Flow 正式监控](docs/shopify-flow/README.md)。
 - 偏离带规则 `add_to_cart_drop` / `begin_checkout_drop` **2026-09-21 退役**（observe 09-08，armed 09-11）。拿 35 天已结算数据回放：`add_to_cart_drop` 触发 3 次（20260902-1800、20260905-2000、20260907-1930），**每一次成交都在同时段中位数之上**，其中两次的下一格分别是 500% 和 600%——一分钱没丢；它还要求当前值 >0，所以「加购完全归零」这个最该报的情况它反而不报，而那本来就归 `add_to_cart_zero` 管。`begin_checkout_drop` 35 天**零触发**，连 9/15 免运费事故的两个窗口都没抓到。
 - 9/15 真事故的签名是**加购正常甚至偏高、进结账归零、成交归零**——人一直在加购，就是没人结账。这正是零检测规则在看的东西；偏离带规则一直在它周围量，从没量到它。阈值留在 `ga4.realtime.drop` 里没删，是为了让诊断能拿新数据重新定价，不必从头吵一遍。
 - `purchase_tracking_gap` 维持 observe。要求最近 20 分钟内检查过订单，且在 GA4 对应半小时内有明确标记为 web 的订单，同期购买中位数至少 1、实际购买事件为 0，连续三段才记录。订单推送缺少来源时无法据此判断追踪异常。
@@ -241,7 +241,7 @@ Workflow 失败通知（`scripts/workflow-failure-notify.mjs`）只在同一 wor
 
 ## Secrets 与 Variables
 
-Secrets：`CF_API_TOKEN`、`CF_ACCOUNT_ID`、`TELEGRAM_BOT_TOKEN`、`TELEGRAM_CHAT_ID`、`MONITOR_HEARTBEAT_TOKEN`、`MONITOR_GITHUB_APP_PRIVATE_KEY`、`MONITOR_GITHUB_WEBHOOK_SECRET`；可选 `ORDER_EVENT_TOKEN_APGO_MY`（订单心跳推送的共享密钥，同一值填在 Shopify Flow 的 Authorization header）、`SHOPIFY_ADMIN_ACCESS_TOKEN_APGO_MY`（只读 abandoned 聚合）。
+Secrets：`CF_API_TOKEN`、`CF_ACCOUNT_ID`、`TELEGRAM_BOT_TOKEN`、`TELEGRAM_CHAT_ID`、`MONITOR_HEARTBEAT_TOKEN`、`MONITOR_GITHUB_APP_PRIVATE_KEY`、`MONITOR_GITHUB_WEBHOOK_SECRET`；`CHECKOUT_HOURS_TOKEN_APGO_MY`（只保存在 Worker 和 Shopify Flow，不放到 GitHub），可选 `ORDER_EVENT_TOKEN_APGO_MY`（订单心跳推送的共享密钥，同一值填在 Shopify Flow 的 Authorization header）、`SHOPIFY_ADMIN_ACCESS_TOKEN_APGO_MY`（只读 abandoned 聚合）。
 
 Variables：`GCP_WIF_PROVIDER`、`MONITOR_WORKER_URL`、`MONITOR_DISPATCHER_URL`、`MONITOR_GITHUB_APP_ID`、`MONITOR_MODE`、`MONITOR_SCHEDULE_ENABLED`、可选 `SHOPIFY_ADMIN_SHOP_APGO_MY`（`*.myshopify.com`）。`MONITOR_LAYER4_PAUSED=true` 暂停中央 Layer 4 定时、自检恢复触发与 Dispatcher 派发（`trigger=scheduler` 的 run 会被跳过），不影响 Layer 2 广告清单发现，也不代表 GA4 验收通过；长时间暂停时同时把 Dispatcher 的 `SCHEDULER_ENABLED` 改为 `false`，避免每 15 分钟产生一条 skipped run。Dispatcher Worker 自身的 `vars`：`CENTRAL_REPOSITORY`、`MONITOR_WORKER_URL`、`SCHEDULER_ENABLED`、`SCHEDULER_DRY_RUN`（在 `workers/dispatcher/wrangler.jsonc`）。`MONITOR_SHADOW_STARTED_AT`、`MONITOR_SHADOW_REVIEW_AFTER` 记录观察时间，不自动触发 Cutover。GA4 Property ID 属于 Site 配置，不再用单一 Repo Variable。
 
