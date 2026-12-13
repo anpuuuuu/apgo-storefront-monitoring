@@ -93,3 +93,14 @@ test('a clean day is green, and the report never rings', async () => {
   assert.match(clean.text, /^✅ 今天的店铺总结（10\/04）\nAPGO MY · 店铺正常｜不用处理/);
   assert.equal(clean.silent, true);
 });
+
+test('the summary distinguishes a pending recovery from a fresh low reading', () => {
+  const text = formatEveningSummary({
+    label: 'APGO MY', reportDate: '20261004', cutoffLabel: '20:00',
+    counts: { begin_checkout: 20, purchase: 10 }, orders: { count: 10, lastAt: null },
+    health: { monitoringOperational: true, checksPassing: true, layers: [] },
+    completionState: { active: true, status: 'unknown' }, timeZone: TZ,
+  });
+  assert.match(text, /尚未确认恢复/);
+  assert.doesNotMatch(text, /还在持续/);
+});

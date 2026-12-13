@@ -18,7 +18,8 @@ import {
   minuteToMs,
   nextEmptyState,
   nextRuleState,
-  nextSlotToJudge,
+  slotsToJudge,
+  businessCoverageForDate,
   propertyMinuteNow,
   realertDelayHours,
   rollingWindowEndingAt,
@@ -175,15 +176,15 @@ test("the judged slot follows GA4's frontier, within a floor and a ceiling", () 
 test('slots are judged one after another, so a streak is made of neighbours', () => {
   const timeZone = 'Asia/Kuala_Lumpur';
   const slot = (key) => settledWindow(minuteToMs(key, timeZone), { timeZone, lagMinutes: 0, slotMinutes: 30 });
-  const options = { timeZone, slotMinutes: 30, maxBacklogMinutes: 120 };
-  // 10-15: after 13:00 the newest settled slot jumped to 14:00; judge 13:30 first.
-  assert.equal(nextSlotToJudge(slot('202610151300').startMs, slot('202610151400'), options).key, '202610151330');
-  assert.equal(nextSlotToJudge(slot('202610151330').startMs, slot('202610151400'), options).key, '202610151400');
-  // A frontier that slipped back re-reads the last slot; a duplicate moves no streak.
-  assert.equal(nextSlotToJudge(slot('202610151400').startMs, slot('202610151330'), options).key, '202610151400');
-  // Hours behind (runs stopped): jump to the newest, and the gap restarts the streak.
-  assert.equal(nextSlotToJudge(slot('202610150900').startMs, slot('202610151400'), options).key, '202610151400');
-  assert.equal(nextSlotToJudge(undefined, slot('202610151400'), options).key, '202610151400');
+  const keys = (from, to) => slotsToJudge(from && slot(from).startMs, slot(to), { timeZone }).map((win) => win.key);
+  assert.deepEqual(keys('202610151300', '202610151400'), ['202610151330', '202610151400']);
+  assert.deepEqual(keys('202610151400', '202610151330'), []);
+  assert.deepEqual(keys('202610151400', '202610151400'), []);
+  assert.deepEqual(keys(undefined, '202610151400'), ['202610151400']);
+  const first = keys('202610152300', '202610160400');
+  assert.deepEqual(first, ['202610152330', '202610160000', '202610160030', '202610160100', '202610160130', '202610160200']);
+  assert.deepEqual(keys(first.at(-1), '202610160400'), ['202610160230', '202610160300', '202610160330', '202610160400']);
+  assert.throws(() => slotsToJudge('bad', slot('202610160400'), { timeZone }));
 });
 
 test('the 10-15 19:26 begin_checkout_zero page does not happen when no slot is skipped', () => {
@@ -581,7 +582,7 @@ test('the line reports what the probe saw around the window, not what it sees no
   ] };
   const line = watchVerdictLine(log, WINDOW, { nowMs: Date.parse('2026-09-24T10:51:00Z') });
   assert.match(line, /覆盖该时段跑了 3 次/);
-  assert.match(line, /优先查 GA4 埋点/);
+  assert.match(line, /未测试付款/);
 });
 
 test('the padding is one probe interval, not an open door', () => {
@@ -608,7 +609,7 @@ test('a probe that failed inside the window points the other way', () => {
     { at: WINDOW.startMs + 60_000, status: 'broken' },
     { at: WINDOW.startMs + 600_000, status: 'ok' },
   ] };
-  assert.match(watchVerdictLine(log, WINDOW, {}), /1\/2 次走不完结账/);
+  assert.match(watchVerdictLine(log, WINDOW, {}), /1\/2 次加购或运费检查未通过/);
 });
 
 test('probes that could not measure say so instead of vouching for the store', () => {
@@ -682,4 +683,59 @@ test('nearly empty never hides a real outage', () => {
 test('the floor can be tuned from config without touching code', () => {
   assert.equal(isEmptyWindow({ page_view: 15 }, { page_view: 189 }, EVENTS, { storefrontHealthy: true, nearlyEmptyRatio: 0.1 }), true);
   assert.equal(isEmptyWindow({ page_view: 15 }, { page_view: 189 }, EVENTS, { storefrontHealthy: true }), false, '8% is above the default 5%');
+});
+
+test('inadequate or missing evidence can neither confirm a streak nor clear an incident', () => {
+  const base = { begin_checkout: 18, checkout_to_purchase: 0.4, sample_days: 28 };
+  const good = { begin_checkout: 15, purchase: 6 };
+  const active = { active: true, consecutive: 3, checkedAt: at(0), firstAlertedAt: at(0), alertCount: 2, abnormalSince: at(-30) };
+  for (const [current, baseline, reason] of [
+    [{ begin_checkout: 12, purchase: 2 }, base, 'low_volume'],
+    [{ begin_checkout: 14, purchase: 1 }, base, 'low_volume'],
+    [good, { ...base, sample_days: 13 }, 'short_baseline'],
+    [good, { ...base, begin_checkout: 7 }, 'low_baseline_volume'],
+    [good, { ...base, checkout_to_purchase: 0 }, 'missing_baseline_rate'],
+    [{ ...good, purchase: null }, base, 'invalid_counts'],
+    [{ ...good, purchase: -1 }, base, 'invalid_counts'],
+    [good, {}, 'invalid_counts'],
+  ]) {
+    const outcome = evaluateCheckoutCompletion(current, baseline);
+    assert.equal(outcome.status, 'unknown');
+    assert.equal(outcome.reason, reason);
+    assert.equal(outcome.canRecover, false);
+  }
+  const pending = nextRuleState(active, null, T0 + minutes(30), SETTINGS);
+  assert.equal(pending.confirmed, false);
+  assert.equal(pending.recovered, false);
+  assert.equal(pending.next.status, 'unknown');
+  assert.equal(pending.next.consecutive, 0);
+  for (const field of ['active', 'firstAlertedAt', 'abnormalSince', 'alertCount']) assert.equal(pending.next[field], active[field]);
+  assert.equal(nextRuleState(pending.next, true, T0 + minutes(60), SETTINGS).confirmed, false);
+  assert.equal(nextRuleState(pending.next, false, T0 + minutes(60), SETTINGS).recovered, true);
+  assert.equal(evaluateCheckoutCompletion(good, base).canRecover, true);
+  assert.equal(evaluateCheckoutCompletion({ begin_checkout: 15, purchase: 0 }, { ...base, checkout_to_purchase: 0.1 }).canRecover, false);
+});
+
+test('duplicates, older samples and backfills never clear or re-alert an incident', () => {
+  const active = { windowKey: 'a', windowStartMs: T0, active: true, consecutive: 2 };
+  for (const diff of [0, -30, 30]) {
+    for (const signal of [true, false, null]) {
+      const result = nextRuleState(active, signal, T0 + minutes(90), SETTINGS,
+        { key: String(diff), startMs: T0 + minutes(diff) }, { historical: diff > 0 });
+      assert.equal(result.next.active, true);
+      assert.equal(result.recovered, false);
+      assert.equal(result.confirmed, false);
+      assert.equal(result.next.windowStartMs, T0 + minutes(Math.max(0, diff)));
+    }
+  }
+});
+
+test('coverage uses the measured half hour in MYT and excludes legacy and partial migration days', () => {
+  const state = { checkedAt: ['2026-12-13T03:00:00Z'] };
+  assert.equal(businessCoverageForDate(state, '20261213', TZ), null);
+  state.firstSlot = '202612122330';
+  state.windowStarts = ['2026-12-12T15:30:00Z', '2026-12-12T16:00:00Z', '2026-12-12T16:30:00Z', '2026-12-12T16:30:00Z'];
+  assert.equal(businessCoverageForDate(state, '20261212', TZ), null);
+  assert.equal(businessCoverageForDate(state, '20261213', TZ).windows, 2);
+  assert.equal(businessCoverageForDate(state, '20261214', TZ).windows, 0);
 });

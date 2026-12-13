@@ -90,11 +90,14 @@ export function eveningSummaryAlert({ label, reportDate, cutoffLabel, counts, or
   const completion = checkout > 0 ? purchase / checkout : Number.NaN;
   const failedParts = health.layers.filter((row) => row.status === 'failed').map((row) => PART_NAMES[row.layer] || row.layer);
   const latePart = health.layers.filter((row) => row.status === 'delayed').map((row) => PART_NAMES[row.layer] || row.layer);
+  const lastCheck = Date.parse(completionState?.checkedAt);
+  const pending = completionState?.active && (completionState.status === 'unknown'
+    || !Number.isFinite(lastCheck) || nowMs - lastCheck > 90 * 60_000);
   const healthy = health.monitoringOperational && health.checksPassing && !completionState?.active;
   const store = !health.checksPassing
     ? '有检查没通过'
     : completionState?.active
-      ? '付款完成率偏低还在持续'
+      ? pending ? '结账完成率待确认' : '付款完成率偏低还在持续'
       : !health.monitoringOperational ? '店铺正常，部分监控晚了' : STORE.fine;
   const day = `${reportDate.slice(4, 6)}/${reportDate.slice(6, 8)}`;
   return buildAlert({
@@ -109,7 +112,8 @@ export function eveningSummaryAlert({ label, reportDate, cutoffLabel, counts, or
       formatAbandonedCount(abandoned, cutoffLabel),
       formatLayer1ProbeSummary(layer1Probes),
       `监控：${health.monitoringOperational ? '都在正常运行' : `${latePart.join('、') || '部分'}晚了`}；检查：${health.checksPassing ? '全部通过' : `没通过的有 ${failedParts.join('、') || '（读不到是哪一项）'}`}。`,
-      completionState?.active ? '「付款完成率偏低」的提醒还在持续。' : '',
+      pending ? '上次结账完成率偏低，目前证据不足，尚未确认恢复。'
+        : completionState?.active ? '「付款完成率偏低」的提醒还在持续。' : '',
     ],
     atMs: nowMs,
     timeZone,

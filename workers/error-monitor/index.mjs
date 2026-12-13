@@ -4,6 +4,7 @@ import { corsHeaders, digestBrowserErrors, receiveError } from './errors.mjs';
 import { bearerToken, secretMatches } from './security.mjs';
 import { runScheduledUptime } from './uptime.mjs';
 import { receiveOrderEvent, runOrderHeartbeat } from './orders.mjs';
+import { receiveCheckoutHours } from './shopify-checkout-hours.mjs';
 import { runAbandonedObservation } from './shopify-abandoned.mjs';
 
 function json(value, status = 200, headers = {}) {
@@ -77,6 +78,7 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === '/health' && request.method === 'GET') return health(env);
     if (url.pathname === '/heartbeat' && request.method === 'POST') return heartbeat(request, env);
+    if (url.pathname === '/shopify/checkout-hours') return receiveCheckoutHours(request, env);
     if (url.pathname === '/orders/event') return receiveOrderEvent(request, env);
     if (url.pathname === '/beacon' || url.pathname === '/') return receiveError(request, env);
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders(request.headers.get('origin') || '') });

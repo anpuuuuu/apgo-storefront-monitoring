@@ -37,6 +37,7 @@ export function dailyPublicStatus(summary) {
     dataQualityCodes: summary.dataQualityIssues.map(({ code }) => code),
     persistentDataQualityCodes: (summary.persistentDataQualityIssues || []).map(({ code }) => code),
     realtimeCoverage: summary.realtimeCoverage || null,
+    executionCoverage: summary.executionCoverage || null,
     hasTransactions: summary.overall.transactions > 0,
     hasPurchaseRevenue: summary.overall.revenue > 0,
     financialValuesSuppressed: true,
