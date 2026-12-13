@@ -1,5 +1,6 @@
 import { MONITOR_SITES } from '../site-catalog.generated.mjs';
 import { runSchedulerTick } from './scheduler.mjs';
+import { coreShoppingLedger, runCoreShoppingTick } from './core-shopping.mjs';
 import { buildAlert } from '../alert-format.mjs';
 
 /* A theme was published but the check that should verify it could not be
@@ -159,15 +160,21 @@ async function installationToken(env, sourceRepository = centralRepository(env))
   return token.token;
 }
 
-async function dispatchWorkflow(env, token, workflowFile, inputs) {
+async function dispatchWorkflow(env, token, workflowFile, inputs, returnRunDetails = false) {
   const response = await fetch(`${GITHUB_API}/repos/${centralRepository(env)}/actions/workflows/${workflowFile}/dispatches`, {
     method: 'POST',
     headers: githubHeaders(token),
-    body: JSON.stringify({ ref: 'main', inputs }),
+    body: JSON.stringify({ ref: 'main', inputs, ...(returnRunDetails ? { return_run_details: true } : {}) }),
+    ...(returnRunDetails ? { signal: AbortSignal.timeout(15_000) } : {}),
   });
+  if (returnRunDetails && response.status === 200) return (await response.json()).workflow_run_id;
   if (response.status !== 204) {
     const body = await response.json().catch(() => ({}));
-    throw new Error(`GitHub workflow dispatch HTTP ${response.status}: ${body?.message || 'request failed'}`);
+    const error = new Error(`GitHub workflow dispatch HTTP ${response.status}: ${body?.message || 'request failed'}`);
+    error.status = response.status;
+    const retryAfter = response.headers.get('retry-after');
+    error.retryAfterMs = /^\d+$/.test(retryAfter || '') ? Number(retryAfter) * 1_000 : Date.parse(retryAfter || '') - Date.now();
+    throw error;
   }
 }
 
@@ -233,9 +240,27 @@ async function fetchMonitorHealth(env) {
   }
 }
 
-async function scheduledTick(env, scheduledTime) {
-  let token = null;
-  const withToken = async () => { token ||= await installationToken(env); return token; };
+async function scheduledTick(env, scheduledTime, ctx) {
+  let tokenPromise;
+  const withToken = () => tokenPromise ??= installationToken(env);
+  if (env.CORE_SHOPPING_DISPATCH_ENABLED === 'true') {
+    const ledger = coreShoppingLedger(env.CORE_DB);
+    // Core observation is independent of /health and never enters the
+    // existing scheduler's Telegram error path.
+    ctx.waitUntil(runCoreShoppingTick(env, scheduledTime, {
+      ledger,
+      listRuns: async () => listWorkflowRuns(env, await withToken(), 'core-shopping-watch.yml'),
+      dispatch: async (inputs) => dispatchWorkflow(env, await withToken(), 'core-shopping-watch.yml', inputs, true),
+    }).catch((error) => console.log(JSON.stringify({
+      event: 'core_shopping_dispatch', scheduledTime, reason: 'failed', detail: String(error).slice(0, 300),
+    }))));
+    const tick = new Date(scheduledTime);
+    if (env.SCHEDULER_DRY_RUN !== 'true' && tick.getUTCHours() === 0 && tick.getUTCMinutes() === 15) {
+      ctx.waitUntil(ledger.prune(scheduledTime).catch((error) => console.log(JSON.stringify({
+        event: 'core_shopping_prune_failed', detail: String(error).slice(0, 300),
+      }))));
+    }
+  }
   return runSchedulerTick(env, scheduledTime, {
     sites: MONITOR_SITES,
     fetchHealth: () => fetchMonitorHealth(env),
@@ -292,6 +317,6 @@ export default {
       console.log(JSON.stringify({ event: 'scheduler_skipped', scheduledTime: controller.scheduledTime, reason: 'SCHEDULER_ENABLED is not true' }));
       return;
     }
-    ctx.waitUntil(scheduledTick(env, controller.scheduledTime));
+    ctx.waitUntil(scheduledTick(env, controller.scheduledTime, ctx));
   },
 };

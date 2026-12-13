@@ -10,6 +10,10 @@ on:
       apply_d1_migration:
         type: boolean
         default: false
+      quiet_failure:
+        description: Keep this deployment's failures in GitHub Actions.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -130,7 +134,7 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       - name: Notify deployment failure
-        if: failure()
+        if: failure() && !inputs.quiet_failure
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

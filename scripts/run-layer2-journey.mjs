@@ -140,6 +140,7 @@ if (attempts[0].status === 'failed') {
 
 const result = {
   id,
+  ...(process.env.MONITOR_SLOT_ID ? { slotId: process.env.MONITOR_SLOT_ID } : {}),
   site: process.env.MONITOR_SITE || '',
   market: process.env.MONITOR_MARKET || '',
   device,
