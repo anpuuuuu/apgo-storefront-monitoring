@@ -115,6 +115,21 @@ function fixture(t) {
   return { env, db, put, read, send, record };
 }
 
+test('a recent conflict in the push stream cannot support zero orders or an early review', async t => {
+  const { put, record, read, send } = fixture(t);
+  const last = now - 3 * H;
+  put('apgo-my:orders:log', { entries: [{ at: last }] });
+  put('apgo-my:orders:verification', { last, open: true, seen: now });
+  for (const time of [now, now + H / 2]) {
+    put('apgo-my:orders:last', { checkedAt: iso(time), receivedAt: iso(last), createdAt: iso(last) });
+    await record(time, 8, 0);
+    assert.equal(read().orders, null);
+    assert.equal(read().review, null);
+    assert.equal(read().active, false);
+  }
+  assert.equal(send.length, 0);
+});
+
 test('live scheduler processes each delivery once, opens once and records recovery without another notification', async t => {
   const { env, db, read, send, record } = fixture(t);
   await record(now, 10, 1);
@@ -143,4 +158,20 @@ test('missing secret or shadow mode cannot page, GA4 open incidents are not page
   await record(now + H, 10, 1);
   assert.equal(read().active, true);
   assert.deepEqual(send, []);
+});
+
+test('in observe mode a zero awaiting confirmation is recorded without sending any message',async t=>{
+  const {env, put, record, read, send}=fixture(t);
+  env.PHASE3_NOTIFICATIONS='observe';
+  const last=now-3*H;
+  put('apgo-my:orders:log',{entries:[{at:last}]});
+  for(const time of [now,now+H/2]){
+    put('apgo-my:orders:last',{checkedAt:iso(time),receivedAt:iso(last),createdAt:iso(last)});
+    await record(time,8,0);
+  }
+  assert.equal(read().awaitingVerification,true);
+  assert.equal(send.length,0);
+  await record(now+H,10,4);
+  assert.equal(read().active,false);
+  assert.equal(send.length,0);
 });

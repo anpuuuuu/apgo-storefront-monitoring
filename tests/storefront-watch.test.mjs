@@ -6,6 +6,7 @@ import {
   OK,
   UNMEASURED,
   appendWatchLog,
+  assessWatch,
   judgeProbe,
   judgeRun,
   nextWatchState,
@@ -140,6 +141,34 @@ test('a confirmed alert does not repeat until the realert window passes', () => 
   const later = nextWatchState(state.next, broken, t0 + 3 * 3_600_000, settings);
   assert.equal(later.shouldAlert, true);
   assert.equal(later.next.alertCount, 2);
+});
+
+test('recovery rechecks the affected products, never a substitute or a retired handle', () => {
+  const result = (handle, status = OK) => ({ handle, judgement: { status } });
+  const failed = [result('a', BROKEN), result('b', BROKEN)];
+  const first = assessWatch(null, failed, 1);
+  const open = assessWatch(first.next, failed, 2);
+  assert.equal(open.shouldAlert, true);
+  assert.deepEqual(pickHandles(['c', 'd'], open.next), ['a', 'b']);
+  const unrelated = assessWatch(open.next, [result('a'), result('c')], 3);
+  assert.equal(unrelated.recovered, false);
+  assert.equal(unrelated.next.active, true);
+  const short = assessWatch(open.next, [result('a')], 4);
+  assert.equal(short.verdict.status, UNMEASURED);
+  assert.equal(short.recovered, false);
+  const partial = assessWatch(open.next, [result('a'), result('b', BROKEN)], 5);
+  assert.equal(partial.recovered, false);
+  assert.deepEqual(partial.next.recheck, ['a', 'b']);
+  const done = assessWatch(partial.next, [result('a'), result('b')], 6);
+  assert.equal(done.recovered, true);
+  assert.deepEqual(done.next.recheck, []);
+  const retiring = assessWatch(open.next, [result('a'), result('b', UNMEASURED)], 7, {}, ['b']);
+  assert.equal(retiring.next.active, true);
+  assert.deepEqual(retiring.next.recheck, ['a']);
+  const changed = assessWatch(retiring.next, [result('a'), result('c')], 8);
+  assert.equal(changed.next.active, false);
+  assert.equal(changed.recovered, false);
+  assert.equal(changed.coverageChanged, true);
 });
 
 test('handles: the canary is always probed, the rest rotate', () => {

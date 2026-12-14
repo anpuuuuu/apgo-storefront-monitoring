@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import throttles from './probe-throttles.cjs';
+import { classifyError } from './layer2-attempt.mjs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 
@@ -62,14 +63,6 @@ function findAnnotations(node, found = []) {
     else if (value && typeof value === 'object') findAnnotations(value, found);
   }
   return found;
-}
-
-function classifyError(error, exitCode) {
-  if (exitCode === 0) return 'ok';
-  if (/TEST_CONFIG_STALE/.test(error)) return 'TEST_CONFIG_STALE';
-  if (/MONITOR_ACCESS_CHALLENGE/.test(error)) return 'MONITOR_ACCESS_CHALLENGE';
-  if (/MONITOR_RATE_LIMIT|remained rate limited/i.test(error)) return 'MONITOR_RATE_LIMIT';
-  return 'storefront_failure';
 }
 
 async function runAttempt(number) {

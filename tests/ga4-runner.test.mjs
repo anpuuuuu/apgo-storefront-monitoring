@@ -24,7 +24,7 @@ function fixture(t, lag = 6) {
   const now = latest + 4 * half + 120_000;
   const state = {
     [key('cursor')]: { windowStartMs: latest - lag * half },
-    [incident]: { active: true, consecutive: 2, alertCount: 1, firstAlertedAt: new Date(now - 86_400_000).toISOString() },
+    [incident]: { active: true, notified: true, consecutive: 2, alertCount: 1, firstAlertedAt: new Date(now - 86_400_000).toISOString() },
     [orderKey('last')]: { checkedAt: new Date(now).toISOString() },
     [orderKey('log')]: { entries: [] },
   };

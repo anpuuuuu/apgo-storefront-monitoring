@@ -83,13 +83,16 @@ export const HEARTBEAT_LIMITS = {
   // daily commerce run.
   layer2: 30 * 60 * 60_000,
   layer3: 26 * 60 * 60_000,
-  layer4: 90 * 60_000,
+  layer4: 50 * 60_000,
   // Synthetic checkout probe, dispatched every 20 minutes. Two missed runs is
   // a schedule problem worth seeing; one is GitHub being GitHub.
   watch: 45 * 60_000,
 };
 
 export const HEARTBEAT_CRITICAL_LIMITS = {
+  // A five-minute poll must flag a silent execution fleet within an hour.
+  watch: 55 * 60_000,
+  layer4: 55 * 60_000,
   layer2: 36 * 60 * 60_000,
 };
 

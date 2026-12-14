@@ -128,16 +128,17 @@ test('the alert says how long, against what, and where to look', () => {
   assert.equal(formatMinutes(45), '45m');
   const traffic = { checkedAt: new Date(NOW - 5 * 60_000).toISOString(), current: { view_item: 120 }, baseline: { view_item: 130 } };
   const warning = orderGapAlert({ label: 'APGO MY' }, { severity: 'warning', ageMinutes: 430, thresholdMinutes: 420 }, NOW - 430 * 60_000, TZ, traffic, NOW);
-  assert.match(warning.text, /^🔴 已经 7 小时 10 分没有订单\n/);
+  assert.match(warning.text, /^🔴 已经 7 小时 10 分没收到新订单记录\n/);
   assert.match(warning.text, /APGO MY · 店铺可能有问题｜要你马上处理/);
-  assert.match(warning.text, /上一单是 09\/08 06:50。平时很少超过 7 小时没单/);
+  assert.match(warning.text, /上次记录的下单时间是 09\/08 06:50。平时很少超过 7 小时没单/);
   assert.match(warning.text, /流量正常/);
+  assert.match(warning.text, /核对 Shopify 后台和订单推送/);
   // The owner was explicit that a stop in orders must reach him: both
   // severities ring, which is why the warning level is red too.
   assert.equal(warning.silent, false);
 
   const critical = orderGapAlert({ label: 'APGO MY' }, { severity: 'critical', ageMinutes: 900, thresholdMinutes: 420 }, NOW - 900 * 60_000, TZ, null, NOW);
-  assert.match(critical.text, /^🔴 已经 15 小时没有订单/);
+  assert.match(critical.text, /^🔴 已经 15 小时没收到新订单记录/);
   assert.match(critical.text, /GA4 流量：读不到/);
   assert.equal(critical.silent, false);
   // orderAlertText is the same message as plain text.
@@ -146,8 +147,8 @@ test('the alert says how long, against what, and where to look', () => {
 
 test('order recovery says how long the gap was, and does not ring', () => {
   const alert = orderRecoveryAlert({ label: 'APGO MY' }, NOW, NOW - 8 * 60 * 60_000, TZ, NOW);
-  assert.match(alert.text, /^✅ 订单恢复了/);
-  assert.match(alert.text, /刚进来一单（09\/08 14:00），之前 8 小时没有订单/);
+  assert.match(alert.text, /^✅ 收到新订单记录了/);
+  assert.match(alert.text, /新记录的下单时间（09\/08 14:00），两笔记录相隔 8 小时/);
   assert.equal(alert.silent, true);
 });
 

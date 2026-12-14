@@ -34,6 +34,7 @@ jobs:
           key: playwright-core-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - run: npx playwright install --with-deps chromium
       - name: Check product, cart and checkout in a fresh mobile browser
+        id: probe
         env:
           MONITOR_SITE: apgo-my
           MONITOR_MARKET: MY
@@ -59,3 +60,12 @@ jobs:
           path: artifacts/layer2-result.json
           retention-days: 7
           if-no-files-found: ignore
+      - name: Report the scheduled slot to the independent monitor
+        continue-on-error: true
+        if: always() && !cancelled() && github.ref == 'refs/heads/main' && inputs.slot_id != ''
+        env:
+          MONITOR_SLOT_ID: ${{ inputs.slot_id }}
+          MONITOR_WORKER_URL: ${{ vars.MONITOR_WORKER_URL }}
+          MONITOR_HEARTBEAT_TOKEN: ${{ secrets.MONITOR_HEARTBEAT_TOKEN }}
+          CORE_STEP_OUTCOME: ${{ steps.probe.outcome }}
+        run: node scripts/report-core-result.mjs

@@ -53,7 +53,7 @@ function shopifyRateLimited(attempt) {
     && (/\/cart(?:\/add)?\.js\b.*\b429\b/i.test(error) || /Shopify localization remained rate limited|checkout navigation HTTP 429/i.test(error));
 }
 
-function resultStatus(run, result, slot, start, end) {
+export function resultStatus(run, result, slot, start, end) {
   if (!result || result.slotId !== slot || !Array.isArray(result.attempts) || !result.attempts.length) {
     return { status: 'invalid', detail: 'Missing result or slot mismatch' };
   }

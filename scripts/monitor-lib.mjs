@@ -46,9 +46,9 @@ export function assertUnrestrictedMetrics(payload) {
   }
 }
 
-export async function ga(method, body, { allowRestrictedMetrics = false } = {}) {
+export async function ga(method, body, { allowRestrictedMetrics = false, signal } = {}) {
   const response = await fetch(`https://analyticsdata.googleapis.com/v1beta/properties/${propertyId}:${method}`, {
-    method: 'POST',
+    method: 'POST', signal,
     headers: { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json' },
     body: JSON.stringify(body),
   });
@@ -96,7 +96,7 @@ export async function heartbeat(layer, detail = {}) {
     console.log(JSON.stringify({ shadow: true, heartbeatSuppressed: true, siteId, layer, detailSuppressed: true }));
     return;
   }
-  const status = layer === 'layer4' && detail.status === 'error' ? 'error' : 'ok';
+  const status = ['watch', 'layer4'].includes(layer) && detail.status === 'error' ? 'error' : 'ok';
   const response = await fetch(`${workerUrl}/heartbeat`, {
     method: 'POST',
     headers: { authorization: `Bearer ${process.env.MONITOR_HEARTBEAT_TOKEN}`, 'content-type': 'application/json' },
