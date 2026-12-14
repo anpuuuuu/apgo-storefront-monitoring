@@ -56,6 +56,47 @@ export function pickHandles(handles, { canaries = 1, rotating = 1, runIndex = 0,
   return [...fixed, ...picked];
 }
 
+// Store 404s independently of the six-hour ad cache. A product can return
+// to the catalogue; never persist a permanent ban or a transient HTTP error.
+export function watchExclusions(prior, gone, now) {
+  const week = 7 * 24 * 3_600_000;
+  const retired = new Map();
+  for (const row of Array.isArray(prior?.entries) ? prior.entries : []) {
+    if (typeof row?.handle === 'string' && row.handle && Number.isFinite(row.until)
+      && row.until > now && row.until <= now + week) retired.set(row.handle, row.until);
+  }
+  for (const handle of gone) retired.set(handle, now + week);
+  return { entries: [...retired].sort((a,b) => b[1] - a[1]).slice(0,128)
+    .map(([handle,until]) => ({handle,until})) };
+}
+
+// Never substitute for a 429, a timeout, a failed cart, or a missing rate.
+// Bound extra product lookups and never increase the number of cart probes.
+export async function watchBatch(handles, options, excluded, inspect) {
+  const blocked = new Set(excluded.entries.map(row => row.handle));
+  const available = [...new Set(handles.filter(h => h && !blocked.has(h)))];
+  const recheck = (options.recheck || []).filter(h => !blocked.has(h));
+  const primary = pickHandles(available, { ...options, recheck });
+  const reserve = available.filter(h => !primary.includes(h));
+  const tried = [], results = [], gone = [];
+  let replaced = 0, needed = 0;
+  for (const handle of [...primary, ...reserve.slice(0,2)]) {
+    const extra = tried.length >= primary.length;
+    if (extra && !needed) break;
+    const result = await inspect(handle, extra, tried.length);
+    tried.push(handle);
+    results.push(result);
+    if (result.missing) {
+      gone.push(handle);
+      if (!extra) needed++;
+    } else if (extra && !result.unavailable) {
+      needed--;
+      if (result.judgement.status !== UNMEASURED) replaced++;
+    }
+  }
+  return { handles: tried, results, gone, replaced };
+}
+
 /* One product's verdict.
 
    Anything that means "we could not measure" must never read as "the store is

@@ -304,7 +304,8 @@ async function updateSiteState(env, site, siteSamples, now) {
     // Keep the group pending until all of its current samples are usable.
     const complete = !affected.length && names.every(id => checks.some(c =>
       c.sample.id === id && !c.sample.skipped && c.sample.ok));
-    if ((down.length && !earlier?.notified) || (complete && earlier?.notified)) {
+    const delegated = env.PHASE5_OWNER && site.id === 'apgo-my';
+    if (!delegated && ((down.length && !earlier?.notified) || (complete && earlier?.notified))) {
       const entries = complete ? checks.filter(c => names.includes(c.sample.id)) : down;
       const primary = entries[0];
       let alert;
@@ -323,7 +324,7 @@ async function updateSiteState(env, site, siteSamples, now) {
       await sendTelegram(env, alert.text, { silent: alert.silent });
     }
     if (down.length || recovered.length || complete) await setState(env.DB, owner, {
-      ids: complete ? [] : names, notified: !complete && Boolean(down.length || earlier?.notified),
+      ids: complete ? [] : names, notified: !delegated && !complete && Boolean(down.length || earlier?.notified),
     });
   }
   for (const check of checks) {
@@ -462,7 +463,7 @@ async function checkStaleHeartbeats(env) {
     const live = env.PHASE3_NOTIFICATIONS === 'armed' ? early : legacy;
     const blindKey = siteKey(site.id, 'heartbeat-blind');
     const { state: blind, event, closed } = nextBlindState(await getState(env.DB, blindKey), live, now);
-    if (event) {
+    if (event && !(env.PHASE5_OWNER && site.id === 'apgo-my')) {
       const subject = event === 'close' ? closed : blind;
       const alert = blindAlert(event, { label: site.label, state: subject, nowMs: now, details: live.details });
       await sendTelegram(env, alert.text, { silent: alert.silent });

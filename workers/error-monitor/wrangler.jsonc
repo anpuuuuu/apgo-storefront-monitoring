@@ -11,6 +11,8 @@
     "CORE_SHOPPING_HEALTH": "observe",
     // Internal projections only. No delivery capability.
     "PHASE4_PREVIEW": "observe",
+    // Transport requires a separate explicit D1 handoff. Legacy owns delivery by default.
+    "PHASE5_DELIVERY": "ready",
     // Keep additional early checks and data disputes internal during rollout.
     "PHASE3_NOTIFICATIONS": "observe",
     // Shopify order heartbeat: observe writes would_alert only; armed sends Telegram.

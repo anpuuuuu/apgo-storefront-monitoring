@@ -1,5 +1,6 @@
 import {
   config,
+  delegatedNotifications,
   ga,
   getState,
   setState,
@@ -189,6 +190,7 @@ async function updateRule(rule, abnormal, detail, ruleWindow, historical, ruleMo
   const key = `ga4:realtime:${rule}`;
   const previous = states.get(key) || await getState(key) || { consecutive: 0, active: false, lastAlertedAt: 0 };
   const now = Date.now();
+  if (rule === 'checkout_completion_drop' && !historical && await delegatedNotifications()) ruleMode = 'observe';
   if (rule === 'checkout_completion_drop' && shopifyPrimary(shopify, now)) {
     // Keep GA4 diagnostics, but never build an alert streak behind Shopify
     // or issue an all-clear against unresolved Shopify evidence.
