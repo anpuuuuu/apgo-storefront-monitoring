@@ -58,18 +58,31 @@ export async function checkCoreHealth(env, now) {
   const previous = await getState(env.DB, KEY);
   const from = now - 7 * HALF;
   const { slots, uncertain } = calendar(from, now, await readPlans(env.DB, from, now));
-  if (!previous) {
-    const current = slots.filter(s => s.at < now).at(-1) || { at: now - HALF };
-    await setState(env.DB, KEY, { slotMs: current.at, status: null, checkedAt: iso(now),
-      since: now, missed: 0, uncertain });
-    return;
+  const initial = slots.filter(s => s.at < now).at(-1) || { at: now - HALF };
+  const prior = previous ?? { slotMs: initial.at, status: null, checkedAt: iso(now), since: now, missed: 0 };
+  let state = { ...prior, uncertain };
+  // The first cron can start seconds after dispatch. Adopt only the in-flight
+  // slot that straddles activation, and only on a verified, on-time receipt.
+  // No backfill or manufactured gaps for runs before the deploy.
+  const startup = !uncertain && !prior.status && slots.find(s =>
+    s.at === prior.slotMs && s.at <= prior.since && prior.since < s.end);
+  if (startup) {
+    const slot = iso(startup.at);
+    const [dispatch, receipt] = await Promise.all([
+      getState(env.DB, PREFIX + 'slot:' + slot), getState(env.DB, RECEIPT + slot),
+    ]);
+    const { status } = assessSlot(startup, dispatch, receipt, now);
+    if (measured(status) || status === 'shopify_429') {
+      state = { ...state, since: startup.at, status, checkedAt: iso(now), missed: measured(status) ? 0 : 1 };
+      if (status === 'storefront_failure') await logAlert(env.DB, 'apgo-my:core', 'confirmed_failure', { slot, reason: receipt.reason });
+      if (state.missed) await logAlert(env.DB, 'apgo-my:self-health', 'core_gap', { slot, status, missed: state.missed });
+    }
   }
-  const closed = slots.filter(s => !s.provisional && s.end <= now && s.at > previous.slotMs);
-  if (!closed.length && Boolean(previous.uncertain) === uncertain) return;
-  let state = { ...previous, uncertain };
-  if (closed.length > 6 || previous.slotMs < from - HALF) {
+  const closed = slots.filter(s => !s.provisional && s.end <= now && s.at > prior.slotMs);
+  if (previous && !closed.length && previous.status === state.status && Boolean(previous.uncertain) === uncertain) return;
+  if (closed.length > 6 || prior.slotMs < from - HALF) {
     await logAlert(env.DB, 'apgo-my:self-health', 'core_audit_gap',
-      { after: iso(previous.slotMs), until: iso(closed.at(-6)?.at ?? from) });
+      { after: iso(prior.slotMs), until: iso(closed.at(-6)?.at ?? from) });
   }
   for (const item of closed.slice(-6)) {
     const slot = iso(item.at);
