@@ -26,6 +26,8 @@ jobs:
       - run: npm run test:layer2-config
       - run: npm run test:worker
       - run: npm run test:checkout-replay
+      - run: npm run test:phase3
+      - run: npm run test:phase4
       - run: bash tests/uptime-shadow.test.sh
       - name: Test secure setup without credentials
         shell: pwsh

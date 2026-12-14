@@ -5,6 +5,7 @@ const {
   assertNoAccessChallenge,
   clearCart,
   cartJson,
+  emptyCart,
   clickCartAdd,
   setMarket,
   navigateToCart,
@@ -117,7 +118,16 @@ async function addNormalV3(page, site, { checkHeader = true } = {}) {
     { variantId: fixture.expectedVariantId },
   );
   await clickCartAdd(page, add, { expectedVariantId: fixture.expectedVariantId });
-  const cart = await cartJson(page);
+  let cart = await cartJson(page);
+  if (emptyCart(cart)) {
+    // A late store-side cart update can outlive the successful add response.
+    await page.waitForTimeout(1_500);
+    cart = await cartJson(page);
+    if (emptyCart(cart)) {
+      await assertNoAccessChallenge(page, 'cart readback');
+      throw new Error('ADD_CONFIRMED_EMPTY_CART: selected variant accepted, two fresh cart reads empty');
+    }
+  }
   const item = cart.items.find((entry) => Number(entry.variant_id) === Number(fixture.expectedVariantId));
   expect(item, `normal V3 should add variant ${fixture.expectedVariantId}`).toBeTruthy();
   if (checkHeader) await assertHeaderCartCount(page, cart.item_count);
@@ -310,18 +320,41 @@ async function assertCheckoutTotal(body, market, expectedCart, { timeout = 30_00
 async function enterCheckout(page, site, market, expectedCart) {
   const checkout = page.locator('button[name="checkout"]:visible, a[href*="/checkout"]:visible').first();
   await expect(checkout).toBeVisible();
+  let documentStatus;
+  const track = response => {
+    if (response.request().isNavigationRequest() && response.frame() === page.mainFrame()
+      && isCheckoutPath(new URL(response.url()))) documentStatus = response.status();
+  };
+  page.on('response', track);
   try {
     await Promise.all([
       page.waitForURL(isCheckoutPath, { timeout: 60_000 }),
       checkout.click(),
     ]);
   } catch (error) {
+    if (page.isClosed()) throw error;
+    await assertNoAccessChallenge(page, 'checkout navigation');
+    if (documentStatus === 429) throw new Error('MONITOR_RATE_LIMIT: checkout navigation HTTP 429');
     throw new Error('CHECKOUT_NOT_REACHED: clicking Checkout did not open the Shopify checkout', { cause: error });
+  } finally {
+    page.off('response', track);
   }
+  if (documentStatus === 429) throw new Error('MONITOR_RATE_LIMIT: checkout navigation HTTP 429');
   expect(new RegExp(site.expected.checkoutHostPattern, 'i').test(new URL(page.url()).hostname)).toBe(true);
   await assertNoAccessChallenge(page, 'checkout rendering');
   const body = page.locator('body');
-  await expect(body).toContainText(new RegExp(site.expected.checkoutSummaryPattern, 'i'), { timeout: 30_000 });
+  const checkoutUrl = page.url();
+  try {
+    await expect(body).toContainText(new RegExp(site.expected.checkoutSummaryPattern, 'i'), { timeout: 30_000 });
+  } catch (error) {
+    if (page.isClosed() || page.url() !== checkoutUrl || documentStatus !== 200) throw error;
+    await assertNoAccessChallenge(page, 'checkout summary');
+    const text = (await body.innerText({ timeout: 2_000 })).trim();
+    // A renamed product, localized summary or different layout is inconclusive.
+    if (!/^(?:loading(?:\s+(?:your\s+)?checkout)?[.…\s]*)?$/i.test(text)
+      || await page.locator('input:visible, button:visible, iframe:visible').count()) throw error;
+    throw new Error('CHECKOUT_SHELL_STALLED: checkout stayed blank or loading for 30 seconds', { cause: error });
+  }
   const expectedItems = expectedCart.items.filter((entry) => entry.quantity > 0);
   await assertCheckoutTotal(body, market, expectedCart);
   for (const item of expectedItems) {

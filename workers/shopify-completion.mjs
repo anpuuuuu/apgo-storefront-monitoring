@@ -1,5 +1,6 @@
 // Pure decision code shared by the Worker and daily reporting. MY hours
-// have a fixed UTC offset. The most recent (in-progress) hour never enters.
+// have a fixed UTC offset. Only closed hours enter rates. An in-progress
+// completion can contradict zero sales but cannot establish recovery.
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const count = n => Number.isSafeInteger(n) && n >= 0;
@@ -58,21 +59,79 @@ export function checkoutSignal(history, end, orders = null) {
   return { ...result, status: 'abnormal', reason: 'rate_drop' };
 }
 
+// Diagnostic only. A second independent delivery must still describe the
+// same closed hour. A retry, a gap, or a revision cannot confirm a review.
+export function hourlyReview(previous, snapshot, orders, now, minimum = 8) {
+  const row = snapshot?.hours?.at(-1);
+  const scheduled = Date.parse(snapshot?.scheduledAt);
+  const received = Date.parse(snapshot?.receivedAt);
+  if (!freshCheckout(snapshot, now) || !row || !Number.isFinite(received) || received > now
+    || received < scheduled - 60_000 || received > scheduled + 25 * 60_000
+    || row.t + HOUR !== Math.floor(scheduled / HOUR) * HOUR || !count(row.sessions)
+    || !count(row.starts) || !count(row.completed) || row.sessions < row.starts
+    || row.starts < minimum || row.completed !== 0 || orders !== 0) return null;
+  const gap = scheduled - Date.parse(previous?.scheduledAt);
+  const consecutive = previous?.t === row.t && gap >= 15 * 60_000 && gap <= 45 * 60_000
+    && received - Date.parse(previous.receivedAt) >= 12 * 60_000;
+  return { t: row.t, starts: row.starts, scheduledAt: snapshot.scheduledAt, receivedAt: snapshot.receivedAt,
+    status: consecutive ? 'review' : 'pending' };
+}
+
 // A retry never confirms a reading. Two separate reports can corroborate a
 // complete stop. For a rate drop require two distinct adjacent hourly windows.
+function corroborates(previous, snapshot, signal) {
+  const gap = Date.parse(snapshot.scheduledAt) - Date.parse(previous?.scheduledAt);
+  return signal.status === 'abnormal' && gap >= 15 * 60_000 && gap <= 45 * 60_000
+    && previous.status === 'abnormal' && Date.parse(snapshot.receivedAt) - Date.parse(previous.receivedAt) >= 12 * 60_000
+    && (signal.end - previous.end === HOUR
+      || (signal.end === previous.end && previous.reason === 'zero_with_no_orders' && signal.reason === previous.reason));
+}
+
 export function advanceCheckout(previous, snapshot, signal, now) {
   const scheduled = Date.parse(snapshot.scheduledAt);
   const gap = scheduled - Date.parse(previous?.scheduledAt);
   if (!freshCheckout(snapshot, now) || gap <= 0 || previous?.end > signal.end) return null;
-  const adjacent = gap >= 15 * 60_000 && gap <= 45 * 60_000 && previous.status === 'abnormal'
-    && Date.parse(snapshot.receivedAt) - Date.parse(previous.receivedAt) >= 12 * 60_000;
-  const low = signal.status === 'abnormal';
-  const corroborated = low && adjacent && (signal.end - previous.end === HOUR
-    || (signal.end === previous.end && previous.reason === 'zero_with_no_orders' && signal.reason === previous.reason));
-  const active = Boolean(corroborated || (previous?.active && signal.status !== 'normal'));
+  const active = Boolean(corroborates(previous, snapshot, signal) || (previous?.active && signal.status !== 'normal'));
   const checkedAt = new Date(now).toISOString();
   return {
     ...signal, checkedAt, scheduledAt: snapshot.scheduledAt, receivedAt: snapshot.receivedAt,
     active, openedAt: active ? previous?.openedAt || checkedAt : null,
   };
+}
+
+// Keep the two-hour signal and the one-hour diagnostic separate. A short
+// realtime sample may veto a zero-sales page, never prove recovery.
+export function recentCommerce(sample, now, since) {
+  const age = now - Date.parse(sample?.checkedAt);
+  if (!(age >= 0 && age <= 40 * 60_000) || !count(sample?.purchases) || !count(sample?.starts)) return 'unknown';
+  if (sample.purchases > 0 && Number.isFinite(sample.latest) && sample.latest >= since
+    && sample.latest <= Date.parse(sample.checkedAt) && Date.parse(sample.checkedAt) - sample.latest <= 30 * 60_000) return 'purchase';
+  return sample.starts >= 3 && !sample.purchases && Date.parse(sample.checkedAt) - 30 * 60_000 >= since
+    ? 'activity_without_purchase' : 'unknown';
+}
+
+export function evaluateCheckout(previous, snapshot, signal, now, { recent, newerOrder = false } = {}) {
+  const next = advanceCheckout(previous, snapshot, signal, now);
+  if (!next) return null;
+  const since = signal.end - 2 * HOUR;
+  const independent = recentCommerce(recent, now, since);
+  const resumed = newerOrder || snapshot.partial?.completed > 0;
+  const conflict = resumed || independent === 'purchase';
+  if (signal.reason === 'zero_with_no_orders' && conflict) {
+    // If both primary feeds lag, never describe a confirmed total stop.
+    // Record uncertainty even when an incident had already been opened.
+    return { ...next, status: 'unknown', reason: 'conflicting_sales', active: Boolean(previous?.active),
+      awaitingVerification: Boolean(previous?.awaitingVerification), openedAt: previous?.openedAt || null };
+  }
+  // Without independent evidence the stop and a simultaneous source lag
+  // are observationally identical. Keep detection time, distinguish urgency.
+  if (signal.reason === 'zero_with_no_orders') {
+    next.evidence = independent === 'activity_without_purchase' ? 'recent_activity' : 'unverified_zero';
+  }
+  const unverified = next.evidence === 'unverified_zero';
+  const escalated = previous?.awaitingVerification && next.active && corroborates(previous, snapshot, signal)
+    && (!unverified || next.end > previous.end);
+  next.awaitingVerification = Boolean(next.active && !escalated
+    && (!previous?.active ? unverified : previous.awaitingVerification));
+  return next;
 }

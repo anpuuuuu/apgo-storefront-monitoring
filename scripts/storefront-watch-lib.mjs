@@ -36,7 +36,14 @@ export const UNMEASURED = 'unmeasured';
    rotating slot exists so a break confined to one product is still found
    eventually, without probing the whole catalogue every 20 minutes and
    earning a rate limit. */
-export function pickHandles(handles, { canaries = 1, rotating = 1, runIndex = 0 } = {}) {
+export function pickHandles(handles, { canaries = 1, rotating = 1, runIndex = 0, recheck = [] } = {}) {
+  // A healthy replacement cannot clear a failure on yesterday's ad target.
+  // Revisit the affected products within the usual request budget.
+  if (recheck.length) {
+    const picks = pickHandles(handles, { canaries, rotating, runIndex });
+    const pool = [...new Set([...recheck, ...picks, ...handles])];
+    return pool.filter(Boolean).slice(0, canaries + rotating);
+  }
   const list = [...new Set((handles || []).map((h) => String(h || '').trim()).filter(Boolean))];
   if (!list.length) return [];
   const fixed = list.slice(0, Math.max(0, canaries));
@@ -87,13 +94,36 @@ export function judgeProbe(probe) {
 /* The run's verdict. Products that could not be measured are set aside rather
    than counted as healthy: a run where the only measurable product is broken
    is a broken run, and a run where nothing could be measured is not a pass. */
-export function judgeRun(judgements) {
+export function judgeRun(judgements, expected = judgements?.length || 0) {
   const measured = (judgements || []).filter((entry) => entry.status !== UNMEASURED);
   const broken = measured.filter((entry) => entry.status === BROKEN);
   if (!measured.length) return { status: UNMEASURED, broken: 0, measured: 0 };
   if (broken.length === measured.length) return { status: BROKEN, broken: broken.length, measured: measured.length };
   if (broken.length) return { status: 'degraded', broken: broken.length, measured: measured.length };
+  if (measured.length < expected) return { status: UNMEASURED, broken: 0, measured: measured.length };
   return { status: OK, broken: 0, measured: measured.length };
+}
+
+// Keep a failed product in the rotation through partial or missing evidence.
+// A retired product ends its own coverage, it never earns a recovery message.
+export function assessWatch(previous, results, nowMs, settings = {}, gone = []) {
+  const expected = (Number(settings.canaries) || 1) + (Number(settings.rotating) || 1);
+  const prior = previous?.recheck || [];
+  const verdict = judgeRun(results.map(r => r.judgement), expected);
+  if (verdict.status === OK && prior.some(handle => !results.some(r => r.handle === handle))) {
+    verdict.status = UNMEASURED;
+  }
+  const step = nextWatchState(previous, verdict, nowMs, settings);
+  const retired = Boolean(previous?.retired || prior.some(handle => gone.includes(handle)));
+  const broken = results.filter(r => r.judgement.status === BROKEN).map(r => r.handle);
+  step.next.recheck = step.next.active || step.next.consecutive
+    ? [...new Set([...prior, ...broken])].filter(h => !gone.includes(h)) : [];
+  step.next.retired = step.next.active && retired;
+  if (step.recovered && retired) {
+    step.recovered = false;
+    step.coverageChanged = true;
+  }
+  return { ...step, verdict };
 }
 
 /* Consecutive-run confirmation.
@@ -120,7 +150,7 @@ export function nextWatchState(previous, verdict, nowMs, settings = {}) {
     consecutive = 0;
   }
 
-  const confirmed = consecutive >= need;
+  const confirmed = Boolean(failing && consecutive >= need);
   const realertMs = (Number(settings.realert_hours) || 2) * 3_600_000;
   const shouldAlert = confirmed && (!prior.active || nowMs - (Number(prior.lastAlertedAt) || 0) >= realertMs);
   const recovered = prior.active && verdict.status === OK;
@@ -132,8 +162,9 @@ export function nextWatchState(previous, verdict, nowMs, settings = {}) {
     next: {
       consecutive,
       active: recovered ? false : prior.active || shouldAlert,
+      notified: !recovered && Boolean(prior.notified),
       lastAlertedAt: shouldAlert ? nowMs : Number(prior.lastAlertedAt) || 0,
-      brokenSince: consecutive === 1 ? new Date(nowMs).toISOString() : (consecutive ? prior.brokenSince || new Date(nowMs).toISOString() : null),
+      brokenSince: !recovered && (prior.active || consecutive) ? prior.brokenSince || new Date(nowMs).toISOString() : null,
       alertCount: shouldAlert ? (Number(prior.alertCount) || 0) + 1 : (recovered ? 0 : Number(prior.alertCount) || 0),
       status: verdict.status,
       checkedAt: new Date(nowMs).toISOString(),
