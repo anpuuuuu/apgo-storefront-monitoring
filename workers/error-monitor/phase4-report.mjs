@@ -1,3 +1,4 @@
+import { crawlerWarning } from './homepage-auth.mjs';
 import { localTime } from '../alert-format.mjs';
 import { minute, measured } from '../core-calendar.mjs';
 import { flowFresh, funnelText, shoppingSteps } from './phase4-policy.mjs';
@@ -50,6 +51,8 @@ export function dailyReport(snapshot, state, now) {
   if (core.metered) out.push('購物限流　' + core.metered + '/' + core.expected + ' 輪有完整計數，其中 ' + core.affected + ' 輪遇到 429，共 ' + core.hits + ' 次');
   else if (!snapshot.planUnknown) out.push('購物限流　無完整計數');
 
+  const crawler = crawlerWarning(snapshot.home?.lastSample?.crawler, now);
+  if (crawler) add('crawler', crawler);
   const probeText = probes.map(({ name, samples, passes, throttled, latest }) => {
     if (!samples || !stillFresh(latest, now, 65)) add(name,name + '缺少近期探測');
     if (samples && passes + throttled < samples) add(name,name + '有非限流失敗，請核對');
