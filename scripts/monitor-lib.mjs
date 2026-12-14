@@ -75,6 +75,12 @@ export async function getState(key) {
   try { return JSON.parse(rows[0].value); } catch { return null; }
 }
 
+// Shared switch with the Worker. Never infer handoff from a preview.
+export async function delegatedNotifications() {
+  return siteId === 'apgo-my' && monitorMode === 'live'
+    && (await getState('phase5:owner'))?.owner === 'phase5';
+}
+
 export async function setState(key, value) {
   await d1(
     `INSERT INTO state (key, value, updated_at) VALUES (?1, ?2, datetime('now'))

@@ -2,6 +2,7 @@
 // into the policy. Preview writes are isolated from all live sender state.
 import { assessSlot, calendar, day, half, iso, measured, minute, prefix, readPlans } from '../core-calendar.mjs';
 import { HEARTBEAT_LIMITS, siteById } from './config.mjs';
+import { REVIEW_PREFIX } from './checkout-review.mjs';
 import { getState } from './db.mjs';
 import { signals, decisions } from './phase4-policy.mjs';
 import { dailyReport } from './phase4-report.mjs';
@@ -11,7 +12,7 @@ export const previewPrefix = MY + 'phase4:preview:';
 const checkpoint = previewPrefix + 'state';
 const labels = { layer1: '網站探測', layer2: '瀏覽器巡檢', layer3: '網頁錯誤收集', layer4: 'GA4', watch: '運費' };
 const myOffset = 8 * 60 * minute;
-const keyDay = t => iso(t + myOffset).slice(0,10);
+export const keyDay = t => iso(t + myOffset).slice(0,10);
 function parse(value) {
   try { return JSON.parse(value); } catch { return null; }
 }
@@ -102,7 +103,8 @@ export async function snapshot(db, now, daily = false) {
     home: 'uptime:apgo-my:homepage', cart: 'uptime:apgo-my:cart-api', health: MY+'core-shopping:health',
     shopify: MY+'shopify:checkout-completion', watch: MY+'probe:watch', blind: MY+'heartbeat-blind-preview',
     orderLast: MY+'orders:last', verification: MY+'orders:verification', orders: MY+'orders:alert',
-    ga: MY+'ga4:realtime:checkout_completion_drop',
+    ga: MY+'ga4:realtime:checkout_completion_drop', recent: MY+'ga4:realtime:commerce',
+    review: REVIEW_PREFIX + iso(Math.floor((now - 5 * minute) / half) * half),
     ...(daily ? { watchLog: MY+'probe:watch:log' } : {}),
   };
   const params = Object.values(keys);

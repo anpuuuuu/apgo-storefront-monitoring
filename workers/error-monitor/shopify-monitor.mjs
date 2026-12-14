@@ -90,7 +90,7 @@ export async function runShopifyMonitor(env, now = Date.now()) {
   // An ambiguous zero stays in the preview. A later confirmed incident can
   // still use the existing checkout notification, at most once.
   const eligible = !next.awaitingVerification || env.PHASE3_NOTIFICATIONS === 'armed';
-  if (eligible && (opened || escalated) && !ga4?.active) {
+  if (!env.PHASE5_OWNER && eligible && (opened || escalated) && !ga4?.active) {
     const alert = checkoutAlert(escalated && next.evidence === 'unverified_zero' ? { ...next, evidence: 'persistent_zero' } : next, now);
     await sendTelegram(env, alert.text, { silent: alert.silent });
   }

@@ -326,7 +326,7 @@ async function checkPushEvidence(env, site, now, lastOrderAtMs, receivedAt, mode
 
 export async function runOrderHeartbeat(env, site, nowMs = Date.now()) {
   const timeZone = site.orders?.timeZone || ORDER_LIMITS.timeZone;
-  const mode = env.ORDERS_MODE === 'armed' ? 'armed' : 'observe';
+  const mode = env.ORDERS_MODE === 'armed' && !(env.PHASE5_OWNER && site.id === 'apgo-my') ? 'armed' : 'observe';
   const logKey = siteKey(site.id, 'orders:log');
   const lastKey = siteKey(site.id, 'orders:last');
   const alertKey = siteKey(site.id, 'orders:alert');
