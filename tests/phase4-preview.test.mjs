@@ -265,3 +265,44 @@ test('a 25-minute final interval uses the trial boundary even when due stops fiv
     {status:'passed',runId:7,receivedAt:iso(boundary-2*m)},boundary);
   assert.equal(result.status,'passed');
 });
+
+test('a scheduled result arriving just after the first cron counts once in both health and the daily preview',async t=>{
+  const l=local(t), env={...l.env,CORE_SHOPPING_HEALTH:'observe'};
+  const at=now-15*m;
+  const slot=iso(at);
+  l.put('core-shopping:slot:'+slot,{state:'accepted',runId:51});
+  await checkCoreHealth(env,at+52_000);
+  assert.equal(l.get('core-shopping:health').status,null);
+  l.put('core-shopping:receipt:'+slot,{runId:51,status:'passed',hits:0,receivedAt:iso(at+89_000)});
+  await checkCoreHealth(env,at+5*m);
+  const state=l.get('core-shopping:health');
+  assert.equal(state.status,'passed');
+  assert.equal(state.since,at);
+  const view=await snapshot(env.DB,now,true);
+  assert.equal(view.core.status,'passed');
+  assert.equal(view.rollout,true);
+  assert.equal(coreSummary(view.coreRows).valid,1);
+  await checkCoreHealth(env,at+half+m);
+  assert.deepEqual(l.get('core-shopping:health'),state);
+  assert.deepEqual(l.logs(),[]);
+  assert.deepEqual(l.messages,[]);
+});
+
+test('startup never infers a pass or gap from an older, late, mismatched or absent receipt',async t=>{
+  const l=local(t),env={...l.env,CORE_SHOPPING_HEALTH:'observe'};
+  const at=now-15*m;
+  const put=(start,id,received)=> {
+    l.put('core-shopping:slot:'+iso(start),{state:'accepted',runId:63});
+    l.put('core-shopping:receipt:'+iso(start),{runId:id,status:'passed',receivedAt:iso(received)});
+  };
+  put(at-half,63,at-half+2*m);
+  await checkCoreHealth(env,at+m);
+  put(at,64,at+2*m);
+  await checkCoreHealth(env,at+3*m);
+  put(at,63,at+half);
+  await checkCoreHealth(env,at+half+5*m);
+  assert.equal(l.get('core-shopping:health').status,null);
+  assert.equal(l.get('core-shopping:health').missed,0);
+  assert.deepEqual(l.logs(),[]);
+  assert.equal((await snapshot(env.DB,at+half+5*m,true)).core,undefined);
+});
