@@ -159,3 +159,19 @@ test('missing secret or shadow mode cannot page, GA4 open incidents are not page
   assert.equal(read().active, true);
   assert.deepEqual(send, []);
 });
+
+test('in observe mode a zero awaiting confirmation is recorded without sending any message',async t=>{
+  const {env, put, record, read, send}=fixture(t);
+  env.PHASE3_NOTIFICATIONS='observe';
+  const last=now-3*H;
+  put('apgo-my:orders:log',{entries:[{at:last}]});
+  for(const time of [now,now+H/2]){
+    put('apgo-my:orders:last',{checkedAt:iso(time),receivedAt:iso(last),createdAt:iso(last)});
+    await record(time,8,0);
+  }
+  assert.equal(read().awaitingVerification,true);
+  assert.equal(send.length,0);
+  await record(now+H,10,4);
+  assert.equal(read().active,false);
+  assert.equal(send.length,0);
+});

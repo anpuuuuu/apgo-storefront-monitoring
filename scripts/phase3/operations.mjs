@@ -91,8 +91,9 @@ async function cartWatch(name, sequence) {
   return { name, rows };
 }
 
-async function heartbeatLoss(name, keepBackup, onlyLayer = null) {
+export async function heartbeatLoss(name, keepBackup, onlyLayer = null, mode = 'armed') {
   return withLab(async lab => {
+    lab.env.PHASE3_NOTIFICATIONS = mode;
     lab.shop = up;
     const first = {}, coverage = [];
     if (keepBackup) lab.env.CORE_SHOPPING_HEALTH = 'observe';
@@ -120,8 +121,9 @@ async function heartbeatLoss(name, keepBackup, onlyLayer = null) {
   });
 }
 
-async function orderLoss(withIndependentEvidence = false) {
+export async function orderLoss(withIndependentEvidence = false, mode = 'armed') {
   return withLab(async lab => {
+    lab.env.PHASE3_NOTIFICATIONS = mode;
     const last = min => {
       lab.put('orders:log', { entries: [{ at: at(min), id: 'fixture' }] });
       lab.put('orders:push', { lastReceivedAt: iso(at(min)) });

@@ -386,6 +386,7 @@ async function checkStaleHeartbeats(env) {
     const critical = [];
     const stale = [];
     const details = [];
+    const legacy = { critical: [], stale: [], details: [] };
     for (const [layer, maxAge] of Object.entries(HEARTBEAT_LIMITS)) {
       if (layer === 'layer1' || !site.enabledLayers.includes(layer)) continue;
       const row = byLayer.get(siteKey(site.id, layer)) || byLayer.get(layer);
@@ -414,6 +415,16 @@ async function checkStaleHeartbeats(env) {
       const effectiveAge = row ? age : now - state.missingSinceMs;
       const criticalAge = HEARTBEAT_CRITICAL_LIMITS[layer] || maxAge * 2;
       const severity = heartbeatSeverity(effectiveAge, maxAge, criticalAge);
+      // Keep the production clock independent of the new early warning.
+      // The old GA4 limits were 90/180 minutes and shipping was 45/90.
+      const priorLimit = layer === 'layer4' ? 90 * 60_000 : maxAge;
+      const priorCritical = ['layer4','watch'].includes(layer) ? 2 * priorLimit : criticalAge;
+      const priorSeverity = heartbeatSeverity(effectiveAge, priorLimit, priorCritical);
+      if (priorSeverity) {
+        legacy.stale.push(layer);
+        if (priorSeverity === 'critical') legacy.critical.push(layer);
+        legacy.details.push(layer + ': last ' + (row?.observed_at || 'never') + ' · ' + priorSeverity);
+      }
       if (severity) {
         stale.push(layer);
         details.push(`${layer}: last ${row?.observed_at || 'never'} · ${severity} (limit ${Math.round((severity === 'critical' ? criticalAge : maxAge) / 60_000)} min)`);
@@ -441,12 +452,19 @@ async function checkStaleHeartbeats(env) {
       }
     }
 
-    // One notification per outage of the GitHub-run monitoring.
+    // Do not use preview openings to send a real notification or recovery.
+    const early = { critical, stale, details };
+    const previewKey = siteKey(site.id, 'heartbeat-blind-preview');
+    const preview = nextBlindState(await getState(env.DB, previewKey), early, now);
+    if (preview.event) await logAlert(env.DB, siteKey(site.id, 'self-health'), 'preview_blind_' + preview.event,
+      { siteId: site.id, affected: (preview.closed || preview.state).affected });
+    await setState(env.DB, previewKey, preview.state);
+    const live = env.PHASE3_NOTIFICATIONS === 'armed' ? early : legacy;
     const blindKey = siteKey(site.id, 'heartbeat-blind');
-    const { state: blind, event, closed } = nextBlindState(await getState(env.DB, blindKey), { critical, stale }, now);
+    const { state: blind, event, closed } = nextBlindState(await getState(env.DB, blindKey), live, now);
     if (event) {
       const subject = event === 'close' ? closed : blind;
-      const alert = blindAlert(event, { label: site.label, state: subject, nowMs: now, details });
+      const alert = blindAlert(event, { label: site.label, state: subject, nowMs: now, details: live.details });
       await sendTelegram(env, alert.text, { silent: alert.silent });
       await logAlert(env.DB, siteKey(site.id, 'self-health'), `blind_${event}`, { siteId: site.id, affected: subject.affected });
     }

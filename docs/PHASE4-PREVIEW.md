@@ -2,7 +2,7 @@
 
 2026-12-14 · APGO MY · 馬來西亞時間（UTC+8）
 
-本機整合與離線驗證。未上線，未接通新版 Telegram。上一階段的觀察和限時試跑分開驗收。
+本版部署 Phase 3 修正及 Phase 4 靜默預覽。新版日報及通知只記錄在 D1。上一階段的觀察和限時試跑分開驗收。
 
 ## 店主會知道什麼
 
@@ -28,8 +28,8 @@
 ## 技術驗收與停用
 
 1. 執行 `npm run ci`、`npm run test:checkout-replay`、`npm run drill:mobile`。單獨驗證預覽用 `npm run test:phase4`。在隔離環境重播開啟、持續、升級、部分恢復、重複觸發和來源中斷。測試使用本機資料庫，禁止外部傳送。
-2. 先完成原排程觀察與 [#97](https://github.com/anpuuuuu/apgo-storefront-monitoring/pull/97) 的試跑決策。此分支不自行開始試跑。預覽讀 Dispatcher 的 D1 計劃，沒有試跑紀錄時按 15、45 分計。試跑計劃中途停更時標示不確定。若應該試跑卻從未建立計劃，需另與部署版本核對。
+2. 本次提早部署，原排程觀察與 [#97](https://github.com/anpuuuuu/apgo-storefront-monitoring/pull/97) 的試跑決策繼續獨立進行。原窗口以 GitHub 實際紀錄為準，分列工作版本。此分支不自行開始試跑。預覽讀 Dispatcher 的 D1 計劃，沒有試跑紀錄時按 15、45 分計。試跑計劃中途停更時標示不確定。若應該試跑卻從未建立計劃，需另與部署版本核對。
 3. 部署前獨立審查已合入的 Phase 3 正式規則、Actions 及舊通知路徑。要保持全程不發送，請在隔離的測試環境用本機替代發送器驗證。切勿以預覽開關當作全站靜音。尚未獲准時保持正式環境不變。
-4. 後續若批准上線觀察，先核對 Worker、既有 D1、GitHub 變數 `MONITOR_WORKER_URL` 和秘密 `MONITOR_HEARTBEAT_TOKEN`。只有 main 的排程工作會提交受理編號、時段、結果、固定原因代碼及可用的 429 次數。比對受理編號及時段後才記帳。人工執行不計。回報失敗不改變 GitHub 工作結果。查核獨立回報及首份夜報，核對缺口和重複事件。
+4. 上線觀察時核對 Worker、既有 D1、GitHub 變數 `MONITOR_WORKER_URL` 和秘密 `MONITOR_HEARTBEAT_TOKEN`。只有 main 的排程工作會提交受理編號、時段、結果、固定原因代碼及可用的 429 次數。比對受理編號及時段後才記帳。人工執行不計。回報失敗不改變 GitHub 工作結果。查核獨立回報及首份夜報，核對缺口和重複事件。
 5. `CORE_SHOPPING_HEALTH=observe` 啟用回報自檢，`PHASE4_PREVIEW=observe` 啟用預覽。預覽只讀現有來源，在 D1 的 `state` 表分開寫入 `apgo-my:phase4:preview:state`、`…:events:<UTC>` 和 `…:daily:YYYY-MM-DD`。夜報時清理超過 35 天的事件及日報。核心回報另保留約 30 天。不寫入既有已發送標記。
-6. 停用預覽可設 `PHASE4_PREVIEW=off`，自檢可另設 `CORE_SHOPPING_HEALTH=off`。兩者都不變更舊通知設定。整批回退需一併還原 Worker 版本及相符的 GitHub workflow。新版沒有發送端。正式切換前需另驗證實際送達、去重、失敗重試、舊規則交接及回退，避免兩套同時通知。
+6. 停用預覽可設 `PHASE4_PREVIEW=off`，自檢可另設 `CORE_SHOPPING_HEALTH=off`。兩者都不變更舊通知設定。另以 `PHASE3_NOTIFICATIONS=observe` 將更早的心跳異常、訂單推送矛盾、未確認的雙零留在內部。原本的心跳告警和確認的成交故障仍由舊路徑處理。只有離線測試使用 armed 模擬額外通知。整批回退需一併還原 Worker 版本及相符的 GitHub workflow。新版沒有發送端。正式切換前需另驗證實際送達、去重、失敗重試、舊規則交接及回退，避免兩套同時通知。

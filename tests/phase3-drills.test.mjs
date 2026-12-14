@@ -6,7 +6,7 @@ import { checkCoreHealth, coreHealthRow } from '../workers/error-monitor/core-he
 import worker from '../workers/error-monitor/index.mjs';
 import { sampleRecentCommerce } from '../scripts/recent-commerce.mjs';
 import { hourlyReview, evaluateCheckout, recentCommerce } from '../workers/shopify-completion.mjs';
-import { operations } from '../scripts/phase3/operations.mjs';
+import { operations, heartbeatLoss, orderLoss } from '../scripts/phase3/operations.mjs';
 import { payments, sensitivity } from '../scripts/phase3/payments.mjs';
 import { auditCadence, auditEarlyFlow, auditExposure } from '../scripts/phase3/timing.mjs';
 import { analytics } from '../scripts/phase3/ga4.mjs';
@@ -368,4 +368,17 @@ test('human starts filter reviews without discarding a completion, or inferring 
   const paid = auditExposure({ ...input, all: [{ ...row(12, 1), sessions: 14 }], human: [row(10)], bots: [row(2, 1)] });
   assert.equal(paid.thresholds.at(-1).zeroNoOrders, 0);
   assert.equal(paid.botSalesHours, 1);
+});
+
+test('observe records early heartbeat and push discrepancies without sending a message or orphan recovery',async()=>{
+  const silent=await heartbeatLoss('quiet-layer4',false,'layer4','observe');
+  assert.equal(silent.first['preview_blind_open:all'],60);
+  assert.equal(silent.first['preview_blind_close:all'],110);
+  assert.deepEqual(silent.messages,[]);
+  const legacy=await heartbeatLoss('late-watch',false,'watch','observe');
+  assert.equal(legacy.first['preview_blind_open:all'],60);
+  assert.deepEqual(legacy.messages.map(m=>m.min),[95,110]);
+  const mismatch=await orderLoss(true,'observe');
+  assert.equal(mismatch.first.orders_push_disagree,50);
+  assert.deepEqual(mismatch.messages,[]);
 });

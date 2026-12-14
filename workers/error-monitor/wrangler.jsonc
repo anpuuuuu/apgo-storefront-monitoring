@@ -11,6 +11,8 @@
     "CORE_SHOPPING_HEALTH": "observe",
     // Internal projections only. No delivery capability.
     "PHASE4_PREVIEW": "observe",
+    // Keep additional early checks and data disputes internal during rollout.
+    "PHASE3_NOTIFICATIONS": "observe",
     // Shopify order heartbeat: observe writes would_alert only; armed sends Telegram.
     "ORDERS_MODE": "armed"
   },

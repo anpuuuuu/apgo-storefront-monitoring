@@ -348,8 +348,8 @@ async function judge(window, historical, current, baseline, completionWindow, co
     { current: { page_view: current.page_view }, baseline: { page_view: baseline.page_view }, storefrontHealthy });
   // A quiet campaign with almost no product views cannot establish a broken
   // button. Hold an open incident until actual add events resume.
-  const requiredViews = Math.max(settings.add_to_cart_min_product_views,
-    Math.ceil(baseline.view_item * settings.add_to_cart_min_view_ratio));
+  const requiredViews = Math.max(settings.add_to_cart_min_product_views ?? 10,
+    Math.ceil(baseline.view_item * (settings.add_to_cart_min_view_ratio ?? 0.25)));
   await check('add_to_cart_zero',
     zeroSignal(current.add_to_cart, baseline.add_to_cart >= settings.add_to_cart_min_median
       && current.view_item >= requiredViews),

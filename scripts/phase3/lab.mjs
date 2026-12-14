@@ -31,7 +31,7 @@ export function laboratory() {
     },
     batch: statements => statements.map(s => s.run()),
   };
-  const env = { DB: db, MONITOR_MODE: 'live', ORDERS_MODE: 'armed', TELEGRAM_CHAT_ID: 'test',
+  const env = { DB: db, PHASE3_NOTIFICATIONS: 'armed', MONITOR_MODE: 'live', ORDERS_MODE: 'armed', TELEGRAM_CHAT_ID: 'test',
     TELEGRAM_BOT_TOKEN: 'test', CHECKOUT_HOURS_TOKEN_APGO_MY: 'offline-only'.repeat(3) };
   const lab = {
     env, sql, minute: 0, messages: [], beats: [], unexpected: [], outputs: [],

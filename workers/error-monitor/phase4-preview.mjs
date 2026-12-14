@@ -100,7 +100,7 @@ export async function snapshot(db, now, daily = false) {
   const start = Math.floor((now + myOffset) / day) * day - myOffset;
   const keys = {
     home: 'uptime:apgo-my:homepage', cart: 'uptime:apgo-my:cart-api', health: MY+'core-shopping:health',
-    shopify: MY+'shopify:checkout-completion', watch: MY+'probe:watch', blind: MY+'heartbeat-blind',
+    shopify: MY+'shopify:checkout-completion', watch: MY+'probe:watch', blind: MY+'heartbeat-blind-preview',
     orderLast: MY+'orders:last', verification: MY+'orders:verification', orders: MY+'orders:alert',
     ga: MY+'ga4:realtime:checkout_completion_drop',
     ...(daily ? { watchLog: MY+'probe:watch:log' } : {}),

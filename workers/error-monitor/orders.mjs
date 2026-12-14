@@ -315,7 +315,7 @@ async function checkPushEvidence(env, site, now, lastOrderAtMs, receivedAt, mode
       const alert = buildAlert({ level: 'watch', site: site.label, atMs: now,
         title: '有成交记录，订单推送未跟上', store: '订单数据待核对',
         lines: ['请先核对 Shopify 后台订单和订单推送 Flow。暂时无法用推送判断是否停单。'] });
-      await notifyThrottled(env, site, 'push-disagree', alert, now, mode);
+      if (env.PHASE3_NOTIFICATIONS === 'armed') await notifyThrottled(env, site, 'push-disagree', alert, now, mode);
     }
     next.seen = now;
   }
