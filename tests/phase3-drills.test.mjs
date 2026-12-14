@@ -226,7 +226,7 @@ test('only the matching dispatch can fill a core slot and manual or missing runs
     for (const [i, status] of ['late', 'invalid', 'shopify_429', 'storefront_failure'].entries()) {
       const key = stamp(105 + i * 30);
       lab.put('core-shopping:slot:' + key, { state: 'accepted', runId: 83 + i });
-      lab.put('core-shopping:receipt:' + key, { status, runId: 83 + i });
+      lab.put('core-shopping:receipt:' + key, { status, runId: 83 + i, receivedAt: stamp(106 + i * 30) });
       lab.minute += 30;
       await checkCoreHealth(env, Date.now());
       const row = await coreHealthRow(env, Date.now());

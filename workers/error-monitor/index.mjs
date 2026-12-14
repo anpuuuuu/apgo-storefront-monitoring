@@ -5,6 +5,7 @@ import { bearerToken, secretMatches } from './security.mjs';
 import { runScheduledUptime } from './uptime.mjs';
 import { receiveOrderEvent, runOrderHeartbeat } from './orders.mjs';
 import { runShopifyMonitor } from './shopify-monitor.mjs';
+import { previewPhase4 } from './phase4-preview.mjs';
 import { observeCheckout } from './checkout-review.mjs';
 import { receiveCheckoutHours, receiveHumanHours } from './shopify-checkout-hours.mjs';
 import { coreHealthRow, receiveCoreResult } from './core-health.mjs';
@@ -125,6 +126,10 @@ export default {
           try { abandoned.push({ siteId: site.id, ...(await runAbandonedObservation(env, site, controller.scheduledTime)) }); }
           catch (error) { abandoned.push({ siteId: site.id, ok: false, reason: String(error?.message || error).slice(0, 300) }); }
         }
+      }
+      if (!result.duplicate && env.PHASE4_PREVIEW === 'observe') {
+        try { await previewPhase4(env.DB, Date.now()); }
+        catch { console.error(JSON.stringify({ event: 'phase4_preview_failed' })); }
       }
       console.log(JSON.stringify({ event: 'scheduled_complete', scheduledTime: controller.scheduledTime, ...result, orders, abandoned }));
     })());

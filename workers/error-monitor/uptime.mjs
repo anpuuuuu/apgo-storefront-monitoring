@@ -290,6 +290,7 @@ async function updateSiteState(env, site, siteSamples, now) {
     const key = 'uptime:' + sample.id;
     const previous = await getState(env.DB, key);
     const step = sample.skipped ? { state: previous || {}, events: [] } : evaluateUptimeSample(previous, sample, now);
+    if (!sample.skipped) step.state.observedAt = new Date(now).toISOString();
     return { key, sample, ...step };
   }));
   const down = checks.filter(c => c.events.includes('down'));

@@ -11,6 +11,7 @@
     "test:cart-failures": "node tests/local-cart-failure-smoke.mjs",
     "test:layer3": "node --test tests/layer3-alerts.test.mjs",
     "test:checkout-replay": "node --test tests/checkout-completion-replay.test.mjs tests/checkout-detection-audit.test.mjs",
+    "test:phase4": "node --test tests/phase4-preview.test.mjs",
     "test:phase3": "node --test tests/phase3-drills.test.mjs",
     "drill:phase3": "node scripts/phase3/run.mjs",
     "drill:mobile": "node scripts/phase3/mobile.mjs",
@@ -21,7 +22,7 @@
     "matrix:layer2": "node scripts/layer2-config.mjs matrix config/sites.json",
     "check:worker": "wrangler deploy --dry-run --config workers/error-monitor/wrangler.jsonc",
     "check:dispatcher": "wrangler deploy --dry-run --config workers/dispatcher/wrangler.jsonc",
-    "ci": "npm run generate:check && npm run test:layer2-config && npm run test:worker && npm run test:phase3 && npm run check:worker && npm run check:dispatcher"
+    "ci": "npm run generate:check && npm run test:layer2-config && npm run test:worker && npm run test:phase3 && npm run test:phase4 && npm run check:worker && npm run check:dispatcher"
   },
   "devDependencies": {
     "@playwright/test": "^1.50.0",

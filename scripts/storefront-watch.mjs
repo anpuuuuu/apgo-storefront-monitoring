@@ -161,6 +161,12 @@ const nowMs = Date.now();
 const { verdict, shouldAlert, recovered, next, confirmed, coverageChanged } =
   assessWatch(previous, results, nowMs, settings, gone);
 const mode = settings.mode || 'observe';
+next.measured = verdict.measured;
+next.broken = verdict.broken;
+next.coverageChanged = Boolean(coverageChanged);
+const failures = results.filter(r => r.judgement.status === 'broken');
+next.failure = !failures.length ? null : failures.every(r => r.probe?.cart?.itemCount > 0) ? 'rates'
+  : failures.every(r => !r.probe?.cart?.itemCount) ? 'cart' : 'mixed';
 const http429 = throttles.combine(samples.map(s => s.summary()));
 const summary = {
   http429,

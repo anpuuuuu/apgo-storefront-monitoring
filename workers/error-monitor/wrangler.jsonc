@@ -9,6 +9,8 @@
     "MONITOR_MODE": "live",
     // Compare scheduled core receipts with the dispatch ledger. No paging.
     "CORE_SHOPPING_HEALTH": "observe",
+    // Internal projections only. No delivery capability.
+    "PHASE4_PREVIEW": "observe",
     // Shopify order heartbeat: observe writes would_alert only; armed sends Telegram.
     "ORDERS_MODE": "armed"
   },

@@ -2,19 +2,24 @@
 // Never send Playwright messages, checkout links or authentication details.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { auditSlots, parseSlot } from './core-shopping-observation.mjs';
+import { resultStatus } from './core-shopping-observation.mjs';
 
 export function coreReceipt(result, env, now = Date.now()) {
   const slot = env.MONITOR_SLOT_ID;
-  parseSlot(slot);
+  const start = Date.parse(slot);
+  if (!Number.isFinite(start) || new Date(start).toISOString() !== slot || start % 300_000) throw Error('Invalid slot');
   const runId = Number(env.GITHUB_RUN_ID);
   if (!Number.isSafeInteger(runId) || runId < 1) throw new Error('Invalid run identity');
   const run = {
     displayTitle: 'core-shopping ' + slot, status: 'completed', databaseId: runId,
     conclusion: env.CORE_STEP_OUTCOME, attempt: Number(env.GITHUB_RUN_ATTEMPT), updatedAt: new Date(now).toISOString(),
   };
-  const row = auditSlots({ start: slot, slots: 3, runs: [run], results: new Map([[runId, result]]), now }).rows[0];
-  return { slot, runId, status: row.status };
+  // The receiving Worker verifies the actual Dispatcher calendar and deadline.
+  const row = run.attempt === 1 ? resultStatus(run, result, slot, start, start + 30 * 60_000) : { status: 'duplicate' };
+  return { slot, runId, status: row.status,
+    ...(row.status === 'storefront_failure' ? { reason: row.detail } : {}),
+    ...(row.completeTelemetry ? { hits: row.observed429Responses } : {}),
+  };
 }
 
 export async function reportResult(result, env, send = fetch) {
