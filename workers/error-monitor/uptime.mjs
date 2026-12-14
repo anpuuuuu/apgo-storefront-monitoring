@@ -1,4 +1,5 @@
 import { HEARTBEAT_CRITICAL_LIMITS, HEARTBEAT_LIMITS, LIMITS, SITES, UPTIME_TARGETS, siteKey } from './config.mjs';
+import { homepageIdentity, fetchProbe } from './homepage-auth.mjs';
 import { getState, listHeartbeats, logAlert, setState, writeHeartbeat } from './db.mjs';
 import { checkCoreHealth } from './core-health.mjs';
 import { sendTelegram } from './telegram.mjs';
@@ -141,26 +142,26 @@ export function blindAlert(event, { label, state, nowMs = Date.now(), details = 
   });
 }
 
-async function probe(target) {
+export async function probe(target, env = {}) {
   const started = Date.now();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort('timeout'), LIMITS.requestTimeoutMs);
+  const identity = homepageIdentity(target, env, started);
+  const meta = identity.crawler ? { crawler: identity.crawler } : {};
   let response = null;
   try {
-    response = await fetch(target.url, {
-      headers: {
-        accept: target.id.endsWith(':cart-api') ? 'application/json' : 'text/html',
-        'user-agent': 'APGO-HealthCheck/2.0 Cloudflare-Cron',
-      },
-      redirect: 'follow',
-      signal: controller.signal,
-    });
+    response = await fetchProbe(target, {
+      accept: target.id.endsWith(':cart-api') ? 'application/json' : 'text/html',
+      'user-agent': 'APGO-HealthCheck/2.0 Cloudflare-Cron',
+    }, controller.signal, identity);
     const latencyMs = Date.now() - started;
     await target.validate(response);
-    return { id: target.id, url: target.url, ok: true, status: response.status, latencyMs, error: '' };
+    return { ...meta, id: target.id, url: target.url, ok: true, status: response.status, latencyMs, error: '' };
   } catch (error) {
-    const baseError = error?.name === 'AbortError' ? 'timeout after 10s' : String(error?.message || error);
+    const baseError = error?.name === 'AbortError' ? 'timeout after 10s'
+      : identity.headers && !response ? 'homepage request failed' : String(error?.message || error);
     return {
+      ...meta,
       id: target.id,
       url: target.url,
       ok: false,
@@ -497,7 +498,7 @@ export async function runScheduledUptime(env, scheduledTime) {
         nextProbeAt: new Date(Number(state.nextProbeAtMs)).toISOString(),
       };
     }
-    return probe(target);
+    return probe(target, env);
   }));
   for (const sample of samples) {
     if (sample.skipped) continue;

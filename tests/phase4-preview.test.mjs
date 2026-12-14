@@ -166,6 +166,9 @@ test('no data, throttling, partial watches and collisions never become a green r
   const partial=dailyReport({...data,watchRows:[w],probes:[{name:'首頁',passes:2,samples:10,throttled:8,latest:now-m}]},{open:{}},now);
   assert.match(partial.text,/未測齊/);
   assert.match(partial.text,/限流 8/);
+  const expiring={status:'signed',expiresAt:now+6*24*60*m};
+  const renewal=dailyReport({...data,home:{lastSample:{crawler:expiring}}},{open:{}},now);
+  assert.match(renewal.text,/首頁探測簽章將於 .* MYT 到期/);
   assert.match(partial.text,/顧客影響未確認/);
   const results=await Promise.all([previewPhase4(l.env.DB,now),previewPhase4(l.env.DB,now)]);
   assert.equal(results.filter(Boolean).length,1);
