@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { auditSlots, parseResultLog, parseSlot } from '../scripts/core-shopping-observation.mjs';
+import { trialStart, trialEnd } from '../workers/dispatcher/core-trial.mjs';
+import { auditSlots, auditPeriod, trialSchedule, watchTotals, parseResultLog, parseSlot } from '../scripts/core-shopping-observation.mjs';
 
 const start = '2026-12-13T07:15:00.000Z';
 const time = (minutes) => new Date(Date.parse(start) + minutes * 60_000).toISOString();
@@ -159,4 +160,24 @@ test('a measured transient 429 cannot override a pass or promote an unrelated fa
   assert.equal(report.http429.observedResponses, 6);
   assert.equal(report.shopify429Attempts, 3);
   assert.equal(report.http429.terminalAttempts, 0);
+});
+
+test('comparison requires the complete plan and counts the actual variable deadlines', () => {
+  const min = 60_000;
+  const slots = [trialStart, trialStart + 25 * min, trialStart + 50 * min, trialStart + 75 * min,
+    ...Array.from({ length: 67 }, (_, i) => trialStart + (100 + 20 * i) * min)];
+  assert.equal(trialSchedule({ slots }).length, 71);
+  assert.throws(() => trialSchedule({ slots: slots.slice(0, -1) }), /incomplete/);
+  assert.throws(() => trialSchedule({ slots: [slots[0], ...slots] }), /invalid/);
+  const report = auditPeriod({ runs: [], now: trialEnd }, slots, trialEnd);
+  assert.equal(report.counts.missing, 71);
+  assert.equal(report.rows[0].deadline, new Date(slots[1]).toISOString());
+  assert.equal(report.minimumValid, 68);
+  assert.equal(report.http429.affectedPer100, null);
+  const hit = { responses: 10, stages: { product: { hits: 2, recovered: 1 } } };
+  const watch = watchTotals([{ complete: true, measured: 2, http429: hit }, { complete: false },
+    { complete: true, measured: 1, http429: { responses: 6, stages: {} } }]);
+  assert.deepEqual(watch, { runs: 3, metered: 2, affected: 1, failedOrUnreadable: 1,
+    bothProducts: 1, hits: 2, per100: 50 });
+  assert.equal(watchTotals([]).per100, null);
 });

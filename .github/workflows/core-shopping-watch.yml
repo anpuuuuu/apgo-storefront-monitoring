@@ -46,16 +46,10 @@ jobs:
           MONITOR_RETRY_DELAY_SECONDS: '60'
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          node -e '
-            const slot = process.env.MONITOR_SLOT_ID;
-            if (slot) {
-              const at = Date.parse(slot);
-              const now = Date.now();
-              if (!Number.isFinite(at) || new Date(at).toISOString() !== slot
-                || ![15, 45].includes(new Date(at).getUTCMinutes()) || at % 60000 !== 0
-                || now < at || now >= at + 30 * 60_000) {
-                throw new Error("CORE_SHOPPING_SLOT_INVALID_OR_EXPIRED");
-              }
+          node --input-type=module -e '
+            import { validCoreSlot } from "./workers/dispatcher/core-trial.mjs";
+            if (!validCoreSlot(process.env.MONITOR_SLOT_ID, Date.now())) {
+              throw new Error("CORE_SHOPPING_SLOT_INVALID_OR_EXPIRED");
             }
           '
           node scripts/run-layer2-journey.mjs

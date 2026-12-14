@@ -1,3 +1,5 @@
+import { inTrial, trialSlot } from './core-trial.mjs';
+
 const FIVE_MINUTES = 5 * 60_000;
 const HALF_HOUR = 30 * 60_000;
 const DISPATCH_WINDOW = 15 * 60_000;
@@ -15,10 +17,26 @@ export async function runCoreShoppingTick(env, scheduledTime, {
   listRuns, dispatch, ledger, now = Date.now, log = console.log,
 }) {
   if (env.CORE_SHOPPING_DISPATCH_ENABLED !== 'true') return { reason: 'disabled' };
-  const slotMs = slotStart(scheduledTime);
-  if (scheduledTime - slotMs >= DISPATCH_WINDOW) return { reason: 'outside_dispatch_window' };
   const nowMs = now();
-  if (nowMs - scheduledTime >= FIVE_MINUTES || nowMs - slotMs >= DISPATCH_WINDOW) return { reason: 'stale_tick' };
+  if (inTrial(scheduledTime) !== inTrial(nowMs)) return { reason: 'stale_tick' };
+  let slotMs;
+  const trial = inTrial(scheduledTime);
+  const windowMs = trial ? FIVE_MINUTES * 2 : DISPATCH_WINDOW;
+  if (trial) {
+    if (env.SCHEDULER_DRY_RUN === 'true') return { reason: 'dry_run' };
+    if (nowMs - scheduledTime >= FIVE_MINUTES || scheduledTime > nowMs) return { reason: 'stale_tick' };
+    try {
+      slotMs = await trialSlot(env.CORE_DB, scheduledTime);
+    } catch {
+      log(JSON.stringify({ event: 'core_shopping_dispatch', scheduledTime, reason: 'trial_plan_failed' }));
+      return { reason: 'trial_plan_failed' };
+    }
+    if (slotMs === null) return { reason: 'trial_wait' };
+  } else {
+    slotMs = slotStart(scheduledTime);
+  }
+  if (scheduledTime - slotMs >= windowMs) return { reason: 'outside_dispatch_window' };
+  if (nowMs - scheduledTime >= FIVE_MINUTES || nowMs - slotMs >= windowMs) return { reason: 'stale_tick' };
   const slot = new Date(slotMs).toISOString();
   const finish = (reason, details = {}) => {
     const result = { reason, slot, ...details };
@@ -46,10 +64,10 @@ export async function runCoreShoppingTick(env, scheduledTime, {
       return await reconcile(runs) || finish('unconfirmed');
     }
     if (runs.some((run) => ACTIVE_RUNS.has(run.status))) return finish('active_run');
-    if (now() - slotMs >= DISPATCH_WINDOW) return finish('stale_tick');
+    if (now() - slotMs >= windowMs) return finish('stale_tick');
     if (!await ledger.claim(slot, prior, now())) return finish('claimed_elsewhere');
     // A write acknowledgement may arrive after the dispatch window closes.
-    if (now() - slotMs >= DISPATCH_WINDOW) {
+    if (now() - slotMs >= windowMs) {
       await ledger.record(slot, { state: 'rejected', detail: 'claim completed outside dispatch window' }, now());
       return finish('stale_tick');
     }
@@ -62,7 +80,7 @@ export async function runCoreShoppingTick(env, scheduledTime, {
       const detail = String(error?.message || error).slice(0, 300);
       if (status === 429) {
         const retryAt = now() + Math.max(FIVE_MINUTES, Number(error?.retryAfterMs) || 0);
-        const retryable = (prior?.attempts || 0) + 1 < MAX_ATTEMPTS && retryAt < slotMs + DISPATCH_WINDOW;
+        const retryable = (prior?.attempts || 0) + 1 < MAX_ATTEMPTS && retryAt < slotMs + windowMs;
         await ledger.record(slot, { state: retryable ? 'retryable_429' : 'rejected', retryAt, status, detail }, now());
         return finish('rate_limited', { status, retryable });
       }
