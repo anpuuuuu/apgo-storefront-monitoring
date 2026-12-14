@@ -5,6 +5,7 @@ import { bearerToken, secretMatches } from './security.mjs';
 import { runScheduledUptime } from './uptime.mjs';
 import { receiveOrderEvent, runOrderHeartbeat } from './orders.mjs';
 import { runShopifyMonitor } from './shopify-monitor.mjs';
+import { deliver, deliveryOwner } from './notification-delivery.mjs';
 import { previewPhase4 } from './phase4-preview.mjs';
 import { observeCheckout } from './checkout-review.mjs';
 import { receiveCheckoutHours, receiveHumanHours } from './shopify-checkout-hours.mjs';
@@ -99,9 +100,11 @@ export default {
       return;
     }
     ctx.waitUntil((async () => {
-      const result = await runScheduledUptime(env, controller.scheduledTime);
+      const owned = await deliveryOwner(env);
+      const checks = owned ? { ...env, PHASE5_OWNER: true } : env;
+      const result = await runScheduledUptime(checks, controller.scheduledTime);
       if (!result.duplicate) {
-        try { await runShopifyMonitor(env); }
+        try { await runShopifyMonitor(checks); }
         catch { console.error(JSON.stringify({ event: 'shopify_checkout_check_failed' })); }
         // Observations have independent storage and cannot change a live verdict.
         try { await observeCheckout(env); }
@@ -114,7 +117,7 @@ export default {
       const orders = [];
       if (!result.duplicate && new Date(controller.scheduledTime).getUTCMinutes() % ORDER_LIMITS.checkMinutes === 0) {
         for (const site of SITES.filter((candidate) => candidate.orders)) {
-          try { orders.push({ siteId: site.id, ...(await runOrderHeartbeat(env, site)) }); }
+          try { orders.push({ siteId: site.id, ...(await runOrderHeartbeat(checks, site)) }); }
           catch (error) { orders.push({ siteId: site.id, ok: false, reason: String(error?.message || error).slice(0, 300) }); }
         }
       }
@@ -130,6 +133,10 @@ export default {
       if (!result.duplicate && env.PHASE4_PREVIEW === 'observe') {
         try { await previewPhase4(env.DB, Date.now()); }
         catch { console.error(JSON.stringify({ event: 'phase4_preview_failed' })); }
+      }
+      if (!result.duplicate && owned) {
+        try { await deliver(env, Date.now()); }
+        catch { console.error(JSON.stringify({ event: 'phase5_delivery_failed' })); }
       }
       console.log(JSON.stringify({ event: 'scheduled_complete', scheduledTime: controller.scheduledTime, ...result, orders, abandoned }));
     })());

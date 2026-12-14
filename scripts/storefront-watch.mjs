@@ -23,11 +23,12 @@ import {
   appendWatchLog,
   OK,
   judgeProbe,
-  pickHandles,
+  watchBatch,
+  watchExclusions,
   watchAlert,
   watchRecoveryAlert,
 } from './storefront-watch-lib.mjs';
-import { config, getState, heartbeat, logAlert, requireEnv, setState, site, telegram } from './monitor-lib.mjs';
+import { config, delegatedNotifications, getState, heartbeat, logAlert, requireEnv, setState, site, telegram } from './monitor-lib.mjs';
 
 const dryRun = process.env.WATCH_DRY_RUN === 'true';
 requireEnv({ needsD1: !dryRun, needsGa4: false, needsHeartbeat: !dryRun });
@@ -36,6 +37,7 @@ const settings = config.storefront_watch || {};
 const address = config.investigator?.address || {};
 const STATE_KEY = 'probe:watch';
 const HANDLES_KEY = 'probe:watch:handles';
+const EXCLUDED_KEY = 'probe:watch:excluded';
 const LOG_KEY = 'probe:watch:log';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -110,58 +112,41 @@ async function fetchProduct(client, handle) {
 const previous = dryRun ? null : await getState(STATE_KEY);
 const runIndex = Number(previous?.runIndex) || 0;
 const { handles: allHandles, ...handleSource } = await watchHandles();
-const handles = pickHandles(allHandles, {
+const excluded = watchExclusions(dryRun ? null : await getState(EXCLUDED_KEY), [], Date.now());
+const samples = [];
+const { handles, results, gone, replaced } = await watchBatch(allHandles, {
   canaries: Number(settings.canaries) || 1,
   rotating: Number(settings.rotating) || 1,
-  runIndex,
-  recheck: previous?.recheck,
-});
-
-if (!handles.length) {
-  console.log(JSON.stringify({ event: 'storefront_watch_no_handles', ...handleSource }));
-  if (!dryRun) await heartbeat('watch', { status: 'error', note: 'no handles to probe' });
-  process.exit(0);
-}
-
-/* The list comes from pages that had ad traffic, so finished promotions stay
-   on it until discovery stops seeing them. On 2026-10-15 three of its ten
-   products returned 404, and a run that drew one of them measured a single
-   product instead of two. A 404 is the store saying the product is gone, so
-   drop it from the cached list at once; anything else (429, timeout, 5xx)
-   is the probe failing to look and is retried next time. */
-const gone = [];
-const results = [];
-const samples = [];
-for (const handle of handles) {
-  if (results.length) await sleep(Number(settings.pause_ms) || 4_000);
+  runIndex, recheck: previous?.recheck,
+}, excluded, async (handle, extra, index) => {
+  if (index) await sleep(Number(settings.pause_ms) || 4_000);
   // A fresh client per product means a fresh cart cookie, so the cart starts
   // empty and one product's failure cannot contaminate the next.
   const meter = throttles.tracker(site.baseUrl);
   samples.push(meter);
   const client = createStorefrontClient({ baseUrl: site.baseUrl, onResponse: meter.record });
-  const product = await fetchProduct(client, handle).catch(error => {
+  const product = await fetchProduct(client, handle).catch(() => {
     // Preserve counters even if the product request times out after a 429.
     console.log(JSON.stringify({ event: 'watch_http_interrupted', http429: throttles.combine(samples.map(s => s.summary())) }));
-    throw error;
+    return null;
   });
-  if (product?.missing) {
-    gone.push(handle);
-    results.push({ handle, title: handle, probe: null, judgement: { status: 'unmeasured', reasons: ['这个商品已经不存在（404），从探测清单拿掉'] } });
-    continue;
-  }
-  if (!product) {
-    results.push({ handle, title: handle, probe: null, judgement: { status: 'unmeasured', reasons: ['读不到这个商品（被限流、超时或服务器出错）'] } });
-    continue;
-  }
+  const unavailable = reason => ({ handle, title: handle, probe: null,
+    judgement: { status: 'unmeasured', reasons: [reason] } });
+  if (product?.missing) return { ...unavailable('商品 404，暫停探測七天'), missing: true };
+  if (!product) return unavailable('無法讀取商品，保留原探測目標');
+  if (extra && !product.variants.some(v => v.available))
+    return { ...unavailable('替補商品暫無庫存'), unavailable: true };
   const probe = await probeProduct(client, product, address);
-  results.push({ handle, title: product.title, probe, judgement: judgeProbe(probe) });
-}
+  return { handle, title: product.title, probe, judgement: judgeProbe(probe) };
+});
 
 const nowMs = Date.now();
 const { verdict, shouldAlert, recovered, next, confirmed, coverageChanged } =
   assessWatch(previous, results, nowMs, settings, gone);
-const mode = settings.mode || 'observe';
+const mode = !dryRun && await delegatedNotifications() ? 'observe' : settings.mode || 'observe';
 next.measured = verdict.measured;
+next.excluded404 = gone.length;
+next.replaced = replaced;
 next.broken = verdict.broken;
 next.coverageChanged = Boolean(coverageChanged);
 const failures = results.filter(r => r.judgement.status === 'broken');
@@ -175,7 +160,7 @@ const summary = {
   status: verdict.status,
   measured: verdict.measured,
   broken: verdict.broken,
-  handles: handleSource,
+  handles: handleSource, excluded404: gone.length, replaced,
   results: results.map((entry) => ({
     handle: entry.handle,
     status: entry.judgement.status,
@@ -190,6 +175,7 @@ if (dryRun) {
 }
 
 if (gone.length) {
+  await setState(EXCLUDED_KEY, watchExclusions(excluded, gone, nowMs));
   const cached = await getState(HANDLES_KEY);
   if (Array.isArray(cached?.handles)) {
     await setState(HANDLES_KEY, { ...cached, handles: cached.handles.filter((handle) => !gone.includes(handle)) });
@@ -201,7 +187,7 @@ if (gone.length) {
    rolling log for it to read. */
 await setState(LOG_KEY, appendWatchLog(await getState(LOG_KEY), {
   at: nowMs,
-  http429,
+  http429, excluded404: gone.length, replaced,
   status: verdict.status,
   measured: verdict.measured,
   broken: verdict.broken,
@@ -249,5 +235,5 @@ await heartbeat('watch', {
   measured: verdict.measured,
   broken: verdict.broken,
   consecutive: next.consecutive,
-  handles,
+  handles, excluded404: gone.length, replaced,
 });

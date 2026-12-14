@@ -29,6 +29,33 @@ export function funnelText(s) {
     + percentage(s.starts ? s.completed / s.starts : null) + '），同期基準 ' + percentage(s.baselineRate);
 }
 
+// The two captures must refer to the same closed MY hour. Never promote an
+// old zero after a restart, a later sale, a push dispute, or a data revision.
+export function earlyReview(snapshot, now) {
+  const { review: r, shopify, orderLast, verification, recent } = snapshot;
+  const h = 60 * minute;
+  if (r?.status !== 'review' || r.by100 !== true || !Number.isSafeInteger(r.t) || r.t % h
+      || r.first?.status !== 'pending' || r.first.t !== r.t || now < r.t+95*minute
+      || now > r.t+100*minute || !flowFresh(shopify,now) || shopify.end !== r.t+h
+      || shopify.scheduledAt !== r.scheduledAt || shopify.lastHour?.t !== r.t
+      || shopify.lastHour.completed !== 0 || verification?.open
+      || !fresh(orderLast?.checkedAt,now,20) || !fresh(orderLast?.receivedAt,now,1440)
+      || !(Date.parse(orderLast?.createdAt) < r.t)
+      || (recent?.purchases > 0 && recent.latest >= r.t)
+      || shopify.reason === 'conflicting_sales') return false;
+  for (const [record, offset] of [[r.first,65],[r,95]]) {
+    const scheduled = r.t + offset * minute;
+    const checked = Date.parse(record.checkedAt);
+    if (record.valid !== true || !Number.isSafeInteger(record.humanStarts)
+        || !Number.isSafeInteger(record.starts) || record.humanStarts < 8 || record.starts < record.humanStarts
+        || record.completed !== 0 || record.orders !== 0 || record.after !== 0 || record.partialCompleted !== 0
+        || Date.parse(record.scheduledAt) !== scheduled || !(checked >= scheduled && checked <= now)
+        || ![record.allAt,record.humanAt].every(t => Date.parse(t) >= scheduled-minute && Date.parse(t) <= checked)) return false;
+  }
+  return ['allAt','humanAt'].every(k => Date.parse(r[k]) > Date.parse(r.first.checkedAt)
+    && Date.parse(r[k])-Date.parse(r.first[k]) >= 12 * minute);
+}
+
 export function signals(snapshot, now) {
   const { home, cart, core, watch, shopify, ga, orders, orderLast, verification, blind } = snapshot;
   const probe = (r, title) => {
@@ -54,10 +81,12 @@ export function signals(snapshot, now) {
     && shopify.completed >= 0 && shopify.completed <= shopify.starts;
   const zero = complete && shopify.reason === 'zero_with_no_orders' && shopify.orders === 0
     && shopify.completed === 0 && shopify.starts >= 8;
-  const falling = complete && shopify.reason === 'rate_drop' && shopify.starts >= 15;
+  const falling = complete && shopify.reason === 'rate_drop' && shopify.starts >= 15
+    && !(shopify.completed === 0 && (salesDispute || Date.parse(orderLast?.createdAt) >= shopify.end));
   const newer = Date.parse(orderLast?.createdAt) >= shopify?.end;
   const commerce = (zero && !salesDispute && !newer && orderFresh
     && Date.parse(orderLast?.createdAt) < shopify.end - 120 * minute) || falling;
+  const early = earlyReview(snapshot, now);
   const gaFresh = fresh(ga?.checkedAt, now, 60);
   const late = snapshot.missingLayers || [];
   const pushLost = !orderLast || (!orderFresh && (now - Date.parse(orderLast.checkedAt) >= 60 * minute
@@ -71,13 +100,16 @@ export function signals(snapshot, now) {
     core: !usable ? unknown : badCore ? active('Android 手機測試重試後仍失敗。' + detail,
       core.reason === 'CHECKOUT_TOTAL_UNAVAILABLE' || !core.reason ? 'verify' : 'urgent') : normal,
     shipping: !watchFresh ? unknown
+      : watch.coverageChanged && !watch.active ? {kind:'unknown', retired:true}
       : watch.active && watch.status === 'broken' && watch.consecutive >= 2
         ? active('運費流程連續 ' + watch.consecutive + ' 輪失敗。' + (watch.failure === 'rates' ? '無法取得可用運送方式。'
           : watch.failure === 'cart' ? '測試商品未能加入購物車。' : '請先確認購物車和運費。'))
         : !watch.active && watch.status === 'ok' && !watch.retired && !watch.coverageChanged
           && watch.measured >= 2 && watch.broken === 0 ? normal : unknown,
     checkout: commerce ? active(funnelText(shopify), shopify.awaitingVerification ? 'verify' : 'urgent')
-      : healthySale ? normal : unknown,
+      : early ? { ...active(localTime(snapshot.review.t) + ' 起的完整一小時，兩次複查均有至少 8 個真人工作階段進入結帳。最新 '
+        + snapshot.review.humanStarts + ' 次，仍無完成或新訂單。請排除報表延遲。', 'verify'), earlyHour: snapshot.review.t }
+      : healthySale ? { ...normal, end: shopify.end, lastCompleted: shopify.lastHour?.completed } : unknown,
     ga: !gaFresh ? unknown : ga.active && ga.status === 'abnormal' && !verified
       ? active('Shopify 資料未更新，GA4 連續出現轉換異常', 'verify')
       : !ga.active && ga.status === 'normal' && !shopify?.active ? normal : unknown,
@@ -118,21 +150,26 @@ export function decisions(previous, readings, now) {
     // A duplicate delivery, a vanished verification row or a threshold change
     // cannot stand in for a new order after a disputed / missing push.
     const after = Math.max(prior?.after || 0, ...affected.map(k => readings[k].after || 0));
-    if (members.every(k => readings[k]?.kind === 'normal' &&
+    const earlyHour = readings.checkout?.earlyHour ?? prior?.earlyHour;
+    const checkoutClear = earlyHour == null || readings.checkout?.end > earlyHour + 60*minute
+      || (readings.checkout?.end === earlyHour + 60*minute && readings.checkout?.lastCompleted > 0);
+    if (members.every(k => readings[k]?.kind === 'normal' && (k !== 'checkout' || checkoutClear) &&
         (!['orders','verification'].includes(k) || (after && readings[k].orderAt > after)))) {
-      // A preview is never a delivery receipt. A future live sender must
-      // acknowledge an opening separately before any recovery is eligible.
-      if (prior?.delivered === true) events.push({ group, type: 'recovery', silent: true,
+      // Only the delivery path can acknowledge an opening.
+      if (prior?.delivered === true) events.push({ group, since, type: 'recovery', silent: true,
         text: '🟢 APGO MY｜' + names + '已恢復\n' + localTime(now) + ' 重新確認，持續 ' + elapsed + ' 分鐘。' });
       continue;
     }
     const urgent = affected.some(k => readings[k].level === 'urgent');
-    const title = group === 'shopping' && !urgent ? '購物流程待核對' : titles[group];
+    const title = group === 'shopping' && !urgent ? '購物流程待核對'
+      : group === 'sales' && !urgent ? '成交資料待核對' : titles[group];
     const escalate = prior && urgent && !prior.urgent;
-    open[group] = { members, since, title, after, urgent: Boolean(urgent || prior?.urgent),
-      delivered: prior?.delivered === true, pending: !affected.length };
+    open[group] = { members, since, title, after, ...(group === 'sales' && earlyHour != null ? {earlyHour} : {}), urgent: Boolean(urgent || prior?.urgent),
+      // A later pass on another product cannot acknowledge a retired product.
+      delivered: prior?.delivered === true && !(group === 'shipping' && readings.shipping?.retired),
+      pending: !affected.length };
     if (prior && !escalate) continue;
-    events.push({ group, type: escalate ? 'escalate' : 'open', silent: !urgent,
+    events.push({ group, since, type: escalate ? 'escalate' : 'open', silent: !urgent,
       text: [(urgent ? '🔴 APGO MY｜請立即檢查' : '🟡 APGO MY｜待核對') + ' · ' + title,
         localTime(now) + ' MYT · ' + names, ...affected.map(k => readings[k].text), advice[group]].join('\n') });
   }

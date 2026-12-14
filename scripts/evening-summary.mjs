@@ -1,5 +1,6 @@
 import {
   config,
+  delegatedNotifications,
   d1,
   ga,
   getState,
@@ -21,7 +22,7 @@ import {
 
 requireEnv({ needsHeartbeat: false });
 
-if (config.reporting?.evening?.enabled === false) {
+if (config.reporting?.evening?.enabled === false || await delegatedNotifications()) {
   console.log(JSON.stringify({ ok: true, kind: 'evening-summary', status: 'disabled' }));
   process.exit(0);
 }
@@ -135,6 +136,7 @@ const summaryAlert = eveningSummaryAlert({
   timeZone,
 });
 
+if (await delegatedNotifications()) process.exit(0);
 await telegram(summaryAlert);
 await setState(dedupeKey, {
   sentAt: new Date(nowMs).toISOString(), reportDate, cutoffStamp,
