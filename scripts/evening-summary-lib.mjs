@@ -97,7 +97,7 @@ export function eveningSummaryAlert({ label, reportDate, cutoffLabel, counts, or
   const inconclusive = fresh && shopify.status === 'unknown';
   const shopifyLine = !shopify ? '' : late ? 'Shopify 结账数据已延迟，GA4 作为备用。'
     : !Number.isFinite(shopify.starts) ? 'Shopify 最近两小时数据不完整，暂时无法判断。'
-      : `Shopify ${localTime(shopify.end - 7_200_000, timeZone)} 至 ${localTime(shopify.end, timeZone)}：进入结账 ${shopify.starts}，完成 ${shopify.completed}，工作阶段完成率 ${percent(shopify.rate ?? NaN)}。`
+      : `Shopify ${localTime(shopify.end - 7_200_000, timeZone)} 至 ${localTime(shopify.end, timeZone)}：${shopify.basis === 'human' ? '真人' : ''}进入结账 ${shopify.starts}，完成 ${shopify.completed}，工作阶段完成率 ${percent(shopify.rate ?? NaN)}。`
         + (shopify.status === 'unknown' ? '证据不足，暂时无法判断。'
           : shopify.status === 'abnormal' && !shopify.active ? '偏低，等待复查。' : '');
   if (shopify?.active) completionState = { ...shopify, status: fresh ? shopify.status : 'unknown' };

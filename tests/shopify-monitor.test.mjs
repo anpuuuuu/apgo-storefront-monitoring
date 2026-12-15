@@ -3,7 +3,8 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { advanceCheckout, checkoutSignal, freshCheckout, mergeCheckoutHistory, shopifyPrimary } from '../workers/shopify-completion.mjs';
 import { observedOrders, runShopifyMonitor } from '../workers/error-monitor/shopify-monitor.mjs';
-import { CHECKOUT_PREFIX } from '../workers/error-monitor/shopify-checkout-hours.mjs';
+import { funnelText, signals } from '../workers/error-monitor/phase4-policy.mjs';
+import { CHECKOUT_PREFIX, HUMAN_PREFIX } from '../workers/error-monitor/shopify-checkout-hours.mjs';
 import { eveningSummaryAlert } from '../scripts/evening-summary-lib.mjs';
 
 const H = 3_600_000;
@@ -174,4 +175,85 @@ test('in observe mode a zero awaiting confirmation is recorded without sending a
   await record(now+H,10,4);
   assert.equal(read().active,false);
   assert.equal(send.length,0);
+});
+
+function humanLab(t) {
+  const lab = fixture(t);
+  lab.env.HUMAN_CHECKOUT_RATES = 'true';
+  lab.env.PHASE5_OWNER = true;
+  lab.put('apgo-my:shopify:checkout-human-history', { hours: history.hours.map(r => hour(r.t, 9, 5)) });
+  function pair(time, starts, completed, allStarts = 16, allCompleted = completed, options = {}) {
+    const full = capture(time, allStarts, allCompleted);
+    const human = {
+      scheduledAt: full.scheduledAt, receivedAt: full.receivedAt,
+      hours: full.hours.map(({ t }, i) => ({
+        t, humanSessions: 80, humanStarts: i < 46 ? 8 : starts, humanCompleted: i < 46 ? 4 : completed,
+      })),
+    };
+    options.edit?.(human, full);
+    const slot = iso(time - 5 * 60_000);
+    lab.put(CHECKOUT_PREFIX + slot, full);
+    if (!options.missing) lab.put(HUMAN_PREFIX + slot, human);
+    return runShopifyMonitor(lab.env, time + 5000);
+  }
+  return { ...lab, pair };
+}
+
+test('human-only rates and incomplete counts keep bots out of both current and baseline figures', async t => {
+  const { pair, read, send } = humanLab(t);
+  await pair(now, 5, 3, 15, 3, { edit: (_, full) => { full.hours.at(-1).starts--; } });
+  const s = read();
+  assert.deepEqual([s.starts, s.completed, s.rate, s.incomplete, s.excludedStarts, s.allCompleted], [10, 6, .6, 4, 19, 6]);
+  assert.deepEqual([s.sampleDays, s.baselineRate, s.baselineIncomplete], [28, 5/9, 8]);
+  assert.equal(s.reason, 'low_sample');
+  assert.match(funnelText(s), /真人 10.*60.0%.*55.6%.*未完成 4.*19/);
+  await pair(now + H/2, 9, 5, 50, 6);
+  assert.equal(read().status, 'normal');
+  assert.equal(read().allCompleted, 12);
+  assert.equal(send.length, 0);
+});
+
+test('late, legacy or inconsistent data cannot replace a pair, confirm across bases or clear a drop', async t => {
+  const { pair, read, put, send } = humanLab(t);
+  put('apgo-my:shopify:checkout-completion', run(null, now - H/2, 12, 1));
+  assert.equal((await pair(now, 10, 1, 15, 1, {missing:true})).status,'waiting_for_human');
+  await pair(now, 10, 1);
+  assert.equal(read().active, false);
+  assert.equal(read().reason, 'rate_drop');
+  assert.equal((await pair(now, 10, 1)).status, 'unchanged');
+  await pair(now + H/2, 10, 1);
+  assert.equal(read().active, false);
+  await pair(now + H, 10, 1);
+  assert.equal(read().active, true);
+  await pair(now + H*1.5, 9, 5, 16, 6, { edit: human => { delete human.hours[0].humanCompleted; } });
+  assert.equal(read().reason, 'rate_drop');
+  await pair(now + H*2, 9, 5, 16, 4);
+  assert.equal(read().reason, 'stale');
+  assert.equal(read().active, true);
+  await pair(now + H*2.5, 9, 5);
+  assert.equal(read().active, false);
+  assert.equal(send.length, 0);
+});
+
+test('a human zero requires all-session and order agreement and two independent reports', async t => {
+  const { put, pair, read, send } = humanLab(t);
+  await pair(now, 10, 0);
+  assert.equal(read().reason, 'missing_orders');
+  const last = end - 3*H;
+  put('apgo-my:orders:log', { entries: [{ at: last }] });
+  for (let i=1; i<=4; i++) {
+    const time = now + i * H/2;
+    put('apgo-my:orders:last', { checkedAt: iso(time), receivedAt: iso(last), createdAt: iso(last) });
+    await pair(time, 10, 0, 16, i === 1 ? 1 : 0, {
+      edit: human => { if (i === 2) human.partial = { humanCompleted: 1 }; },
+    });
+    assert.equal(read().reason, i <= 2 ? 'conflicting_sales' : 'zero_with_no_orders');
+    assert.equal(read().active, i === 4);
+  }
+  const shopify = read();
+  const orderLast = { checkedAt: shopify.checkedAt, receivedAt: iso(last), createdAt: iso(last) };
+  const verdict = s => signals({ shopify:s, orderLast }, Date.parse(shopify.checkedAt)).checkout.kind;
+  assert.equal(verdict(shopify), 'active');
+  assert.equal(verdict({ ...shopify, allCompleted: 1 }), 'unknown');
+  assert.equal(send.length, 0);
 });

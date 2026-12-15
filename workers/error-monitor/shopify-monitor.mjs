@@ -1,14 +1,15 @@
 import { buildAlert, localTime, STORE } from '../alert-format.mjs';
-import { evaluateCheckout, checkoutSignal, freshCheckout, mergeCheckoutHistory, recentCommerce } from '../shopify-completion.mjs';
+import { humanCheckoutHours, evaluateCheckout, checkoutSignal, freshCheckout, mergeCheckoutHistory, recentCommerce } from '../shopify-completion.mjs';
 import { ORDER_LIMITS, siteById, siteKey } from './config.mjs';
 import { getState, logAlert, setState } from './db.mjs';
-import { CHECKOUT_PREFIX } from './shopify-checkout-hours.mjs';
+import { CHECKOUT_PREFIX, HUMAN_PREFIX } from './shopify-checkout-hours.mjs';
 import { sendTelegram } from './telegram.mjs';
 
 const SITE = 'apgo-my';
 const key = tail => siteKey(SITE, tail);
 const CHECK = key('shopify:checkout-completion');
 const HISTORY = key('shopify:checkout-history');
+const HUMAN_HISTORY = key('shopify:checkout-human-history');
 const HOUR = 3_600_000;
 const percent = n => (n * 100).toFixed(1) + '%';
 
@@ -30,7 +31,7 @@ export function checkoutAlert(state, now) {
     title: uncertain ? '结账完成数和订单均为零，需核对数据是否延迟'
       : zero ? '有人进入结账，暂未看到成交' : '结账完成率连续偏低',
     lines: [
-      'Shopify 工作阶段 ' + localTime(state.end - 2 * HOUR) + ' 至 ' + localTime(state.end),
+      (state.basis === 'human' ? 'Shopify 真人工作阶段 ' : 'Shopify 工作阶段 ') + localTime(state.end - 2 * HOUR) + ' 至 ' + localTime(state.end),
       '进入结账 ' + state.starts + '，完成 ' + state.completed + '，完成率 ' + percent(state.rate)
         + (state.baselineRate != null ? '。同期中位数 ' + percent(state.baselineRate) : '') + '。',
       state.orders == null ? '同期订单推送资料不足。' : '同期收到订单 ' + state.orders + ' 笔。',
@@ -49,14 +50,22 @@ export async function runShopifyMonitor(env, now = Date.now()) {
       .bind(CHECKOUT_PREFIX, CHECKOUT_PREFIX + 'Z').first(), getState(db, CHECK),
   ]);
   const snapshot = row && JSON.parse(row.value);
-  if (!freshCheckout(snapshot, now)) {
+  const humanRates = env.HUMAN_CHECKOUT_RATES === 'true';
+  const fresh = freshCheckout(snapshot, now);
+  if (fresh && Date.parse(previous?.scheduledAt) >= Date.parse(snapshot.scheduledAt)) return { status: 'unchanged' };
+  const slot = fresh && Math.floor(Date.parse(snapshot.scheduledAt) / (HOUR / 2)) * (HOUR / 2);
+  const human = humanRates && fresh && await getState(db, HUMAN_PREFIX + new Date(slot).toISOString());
+  const paired = human && humanCheckoutHours(snapshot, human);
+  // Leave the slot unconsumed if the second Flow is late. Expiry is measured
+  // from the last usable pair, never refreshed by an unpaired delivery.
+  if (fresh && humanRates && !paired && freshCheckout(previous, now)) return { status: 'waiting_for_human' };
+  if (!fresh || (humanRates && !paired)) {
     if (previous?.reason !== 'stale') {
       await setState(db, CHECK, { ...previous, review: null, status: 'unknown', reason: 'stale', checkedAt: new Date(now).toISOString() });
       await logAlert(db, key('layer4'), 'data_quality', { rule: 'shopify_flow_stale' });
     }
     return { status: 'stale' };
   }
-  if (Date.parse(previous?.scheduledAt) >= Date.parse(snapshot.scheduledAt)) return { status: 'unchanged' };
   const [prior, last, log, ga4, recent, verification] = await Promise.all([
     getState(db, HISTORY), getState(db, key('orders:last')), getState(db, key('orders:log')),
     getState(db, key('ga4:realtime:checkout_completion_drop')), getState(db, key('ga4:realtime:commerce')),
@@ -71,7 +80,12 @@ export async function runShopifyMonitor(env, now = Date.now()) {
   const orders = disputed ? null : observedOrders(last, log, end, now);
   const newerOrder = Array.isArray(log?.entries) && log.entries.some(o => Number.isFinite(o?.at)
     && o.at >= end && o.at <= now && (!o.source || o.source === 'web'));
-  const next = evaluateCheckout(previous, snapshot, checkoutSignal(history, end, orders), now, { recent, newerOrder });
+  const humanHistory = paired && mergeCheckoutHistory(await getState(db, HUMAN_HISTORY), paired);
+  const signal = checkoutSignal(humanHistory || history, end, orders, paired ? snapshot : null);
+  if (paired) Object.assign(signal, { basis: 'human', humanAt: human.receivedAt });
+  const next = evaluateCheckout(previous, snapshot, signal, now, {
+    recent, newerOrder: newerOrder || human?.partial?.humanCompleted > 0,
+  });
   if (!next) return { status: 'unchanged' };
   const closed = snapshot.hours.at(-1);
   next.lastHour = { t: closed.t, completed: closed.completed };
@@ -82,6 +96,7 @@ export async function runShopifyMonitor(env, now = Date.now()) {
     await logAlert(db, key('layer4'), 'data_quality', { rule: 'shopify_sales_disagree', end });
   }
   await setState(db, HISTORY, history);
+  if (humanHistory) await setState(db, HUMAN_HISTORY, humanHistory);
   const opened = next.active && !previous?.active;
   const escalated = previous?.awaitingVerification && next.active && !next.awaitingVerification;
   const recovered = !next.active && previous?.active;

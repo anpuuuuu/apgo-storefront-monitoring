@@ -25,8 +25,12 @@ export function funnelText(s) {
   if (!Number.isSafeInteger(s?.starts) || !Number.isSafeInteger(s?.completed)
     || s.completed < 0 || s.starts < s.completed || !Number.isFinite(s.end)) return '結帳資料不完整';
   const window = localTime(s.end - 120 * minute) + '–' + localTime(s.end).slice(6);
-  return window + '，' + s.starts + ' 次進入，' + s.completed + ' 次完成（'
-    + percentage(s.starts ? s.completed / s.starts : null) + '），同期基準 ' + percentage(s.baselineRate);
+  const human = s.basis === 'human';
+  const detail = human ? '。未完成 ' + (s.starts - s.completed)
+    + (Number.isFinite(s.baselineIncomplete) ? '（同期中位數 ' + s.baselineIncomplete + '）' : '')
+    + '，另排除 ' + s.excludedStarts + ' 次非真人進入。全量完成 ' + s.allCompleted : '';
+  return window + (human ? '，真人 ' : '，') + s.starts + ' 次進入，' + s.completed + ' 次完成（'
+    + percentage(s.starts ? s.completed / s.starts : null) + '），同期基準 ' + percentage(s.baselineRate) + detail;
 }
 
 // The two captures must refer to the same closed MY hour. Never promote an
@@ -80,8 +84,10 @@ export function signals(snapshot, now) {
     && Number.isSafeInteger(shopify.starts) && Number.isSafeInteger(shopify.completed)
     && shopify.completed >= 0 && shopify.completed <= shopify.starts;
   const zero = complete && shopify.reason === 'zero_with_no_orders' && shopify.orders === 0
-    && shopify.completed === 0 && shopify.starts >= 8;
+    && shopify.completed === 0 && shopify.starts >= 8
+    && (shopify.basis !== 'human' || shopify.allCompleted === 0);
   const falling = complete && shopify.reason === 'rate_drop' && shopify.starts >= 15
+    && !(shopify.basis === 'human' && shopify.completed === 0)
     && !(shopify.completed === 0 && (salesDispute || Date.parse(orderLast?.createdAt) >= shopify.end));
   const newer = Date.parse(orderLast?.createdAt) >= shopify?.end;
   const commerce = (zero && !salesDispute && !newer && orderFresh

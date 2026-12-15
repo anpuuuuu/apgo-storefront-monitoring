@@ -137,3 +137,20 @@ for (const [what, first, second, expected] of [
     assert.equal(row.by100, false);
   });
 }
+
+test('new human Flow validates consistent columns and preserves closed and partial counts separately', async t => {
+  const { get, send, payload } = lab(t);
+  const body = payload(end + 5*m, true);
+  body.rows.forEach(r => Object.assign(r, { humanSessions:'25', humanCompleted:'4' }));
+  body.rows[48].humanCompleted = '1';
+  for (const change of [{humanCompleted:'9'}, {humanSessions:'7'}, {humanCompleted:undefined}, {humanCompleted:null}]) {
+    const invalid = structuredClone(body);
+    Object.assign(invalid.rows[3], change);
+    assert.equal((await send(invalid)).status,400);
+  }
+  assert.equal((await send(body)).status,202);
+  const report = get(HUMAN_PREFIX + iso(end));
+  assert.equal(report.hours.length,48);
+  assert.equal(report.hours.at(-1).humanCompleted,4);
+  assert.equal(report.partial.humanCompleted,1);
+});

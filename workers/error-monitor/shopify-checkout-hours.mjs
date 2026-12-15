@@ -38,7 +38,10 @@ function parseReport(body, nowMs, human) {
   }
   const end = Math.floor(scheduled / HOUR) * HOUR;
   if (!Array.isArray(body.rows) || ![48, 49].includes(body.rows.length)) throw new Error('Incomplete report');
-  const fields = human ? ['hour', 'humanStarts']
+  // Legacy starts-only reports remain usable by the independent one-hour review.
+  const paired = human && Object.hasOwn(body.rows[0] ?? {}, 'humanCompleted');
+  const fields = paired ? ['hour', 'humanSessions', 'humanStarts', 'humanCompleted']
+    : human ? ['hour', 'humanStarts']
     : ['hour', 'sessions', 'sessions_that_reached_checkout', 'sessions_that_completed_checkout'];
   if (human && ![5, 35].includes((scheduled - end) / 60_000)) throw new Error('Unexpected human slot');
   const hours = body.rows.map((row, index) => {
@@ -47,7 +50,14 @@ function parseReport(body, nowMs, human) {
     }
     const t = timestamp(row.hour);
     if (t !== end + (index - 48) * HOUR) throw new Error('Missing or unaligned hour');
-    if (human) return { t, humanStarts: count(row.humanStarts) };
+    if (human) {
+      const humanStarts = count(row.humanStarts);
+      if (!paired) return { t, humanStarts };
+      const humanCompleted = count(row.humanCompleted);
+      const humanSessions = count(row.humanSessions);
+      if (humanCompleted > humanStarts || humanStarts > humanSessions) throw new Error('Inconsistent counts');
+      return { t, humanSessions, humanStarts, humanCompleted };
+    }
     const sessions = count(row.sessions);
     const starts = count(row.sessions_that_reached_checkout);
     const completed = count(row.sessions_that_completed_checkout);
@@ -55,7 +65,7 @@ function parseReport(body, nowMs, human) {
     return { t, sessions, starts, completed };
   });
   const partial = hours.length === 49 ? hours.pop() : null;
-  if (human) return { scheduledAt: iso(scheduled), receivedAt: iso(nowMs), hours };
+  if (human) return { scheduledAt: iso(scheduled), receivedAt: iso(nowMs), hours, ...(paired && { partial }) };
   const last = hours.at(-1);
   // Scheduled time is for deduplication only. Reception bounds when the
   // monitor could actually see a revision. Zero traffic cannot prove health.
