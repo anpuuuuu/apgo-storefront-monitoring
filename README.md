@@ -1,63 +1,46 @@
 # APGO Central Storefront Monitoring
 
-[店面監控計劃與驗收進度](docs/MONITORING-PLAN.md) · [結帳異常離線回放](docs/CHECKOUT-DETECTION-AUDIT.md)
+[五個階段與驗收結果](docs/MONITORING-PLAN.md) · [Shopify Flow 設定](docs/shopify-flow/README.md) · [通知與回退](docs/PHASE4-PREVIEW.md) · [結帳異常回放](docs/CHECKOUT-DETECTION-AUDIT.md)
 
-公开中央 Repo：`anpuuuuu/apgo-storefront-monitoring`。目标是约 10 分钟内确认整站/API 故障、每日与每次 Theme 更新后验证真实购物路径，并用 GA4 检查业务漏斗。配置与状态从第一天使用 Site Namespace；首个站点为 `apgo-my`。
+**APGO MY 已正式上線，2026-12-15 完成這輪驗收。** 監控從店外測試購物流程，並用 Shopify 結帳工作階段和訂單推送檢查真實成交。手機測試止於結帳摘要，不實際扣款。以下時間均為馬來西亞時間（UTC+8）。
 
-**2026-09-03 18:09 MYT 的历史切换记录（部分 Live）**。中央正式接管 Layer 2 与网站自检/Layer 3 Self-test；Layer 1/3 仍由原 Worker 服务。GA4 暂留旧 Theme Repo，中央 Layer 4 暂停且不计为验收通过。具体归属、证据及回退见 [切换记录](docs/CUTOVER-LAYER23.md)。
+| 監控範圍 | 頻率 | 主要執行位置 |
+| --- | --- | --- |
+| Layer 1 首頁、購物車 API | 每 5 分鐘，限流時退避 | Cloudflare Error Monitor |
+| Layer 2 固定 Android 購物流程 | 每小時 15、45 分 | Dispatcher → [核心流程](.github/workflows/core-shopping-watch.yml) |
+| Layer 2 廣告頁及主題發版回歸 | 每日 09:37 排程及主題更新後 | [瀏覽器巡檢](.github/workflows/site-health-v2.yml) |
+| Layer 3 瀏覽器與資源錯誤 | 即時收集，每 5 分鐘彙整 | 主題程式及 Worker |
+| Layer 4 加購與運費 | 約每 20 分鐘 | [運費探測](.github/workflows/storefront-watch.yml) |
+| Layer 4 真人與全量結帳報表 | 每小時 05、35 分 | Shopify Flow → Error Monitor |
+| Layer 4 新訂單 | 建立時推送，每 10 分鐘檢查 | Shopify Flow → Error Monitor |
+| Layer 4 GA4 備援及每日漏斗 | 約每 30 分鐘及每日兩輪 | [GA4 工作流程](.github/workflows/monitor-alerts.yml) |
 
-| Layer | 负责内容 | 频率 | 执行位置 |
-|---|---|---|---|
-| 1 | Homepage + `/cart.js` 存活、速度、恢复 | Cloudflare 每 5 分钟 | `workers/error-monitor/` |
-| 2 | 广告 Landing Page 与真实浏览器购物流程 | 每日 09:37 MYT；每次 Theme 更新后 | `site-health-v2.yml` |
-| 3 | 第一方 JS、资源、Cart API 错误 | 实时收集；Worker 每 5 分钟聚合 | Theme snippet + Worker |
-| 4 | GA4 实时事件与每日完整漏斗 | 每 30 分钟；每日 12:17/14:47 MYT | `monitor-alerts.yml` |
+## 通知怎麼讀
 
-## 通知怎么读
+| 收到的訊息 | 建議動作 |
+| --- | --- |
+| 🔴 請立即檢查 | 按訊息中的失敗步驟重試。成交異常先查 Shopify 最新訂單及付款紀錄 |
+| 🟡 待核對 | 先排除報表延遲、漏跑、訂單推送中斷或金額暫時讀不到 |
+| 🟢 已恢復 | 已送達的事件在受影響項目都通過後，靜音通知一次 |
+| 22:00 靜音營運日報 | 看當日購物覆蓋、首頁與購物車限流、運費、訂單、Flow 送達及最近兩個完整小時的真人完成率 |
 
-所有通知都用同一个格式（`workers/alert-format.mjs`），先回答你最关心的两件事——**店有没有事、要不要你动手**——再说发生了什么：
-
-```
-🔴 已经 7 小时 10 分没有订单
-APGO MY · 店铺可能有问题｜要你马上处理
-上一单是 10/06 06:50。平时很少超过 7 小时没单。
-同时段流量正常（看商品 120，平时 130）→ 重点查结账
-请用手机走一遍下单流程（到付款页为止），看看卡在哪一步。
-时间 10/06 13:59
-—— 技术细节 ——
-（给修监控的人看的，你可以不看）
-```
-
-| 开头 | 意思 | 手机会响吗 |
-|---|---|---|
-| 🔴 | 要你马上处理：顾客可能买不了东西 | **会** |
-| 🟡 | 有空看一下：今天之内处理就好 | 不会 |
-| ⚪ | 不用处理：多半是监控自己的事，店铺没事 | 不会 |
-| ✅ | 恢复了 | 不会 |
-| 🔎 | 上一条 🔴 的排查结果 | 会（跟着 🔴 一起） |
-
-- **只有 🔴 和紧跟它的 🔎 会响铃。** 监控程序自己出问题（GitHub 宕机、排程出错、部署失败）永远不是红色——监控坏了不等于店坏了，这段时间网站和购物车仍由第 1 层每 5 分钟检查。
-- **一件事只发一条。** GitHub Actions 2026-10-06 宕机 3.5 小时，旧版本发了 7 条（两条在凌晨响铃）；现在是一条 ⚪「部分监控暂时停了」，恢复时一条 ✅。停超过 6 小时会再发一条 🟡，因为那通常是要有人去修（例如登录凭证过期），不是 GitHub 抖一下。GitHub 状态页显示 Actions 正在出事故（或刚恢复 30 分钟内）时，「监控程序连续出错」不另外发。
-- **时间都是马来西亚时间**，格式 `月/日 时:分`。
-- **22:00 的每日总结不再响铃**——它是日报，不是告警。
-- 每一种通知在 `tests/alert-catalogue.test.mjs` 里都实际生成一次，检查格式、颜色和响铃对得上。这些代码大多只在真出事时才会跑，测试是为了不让第一次跑就是在事故当中。
+正常的單輪檢查不發訊息。Phase 5 統一處理購物、運費、成交、監控資料與日報。同一事件合併，可由待核對升級一次。瀏覽器錯誤、廣告巡檢和其他專用通知沿用各自規則。詳見[正式通知交接](docs/PHASE4-PREVIEW.md#phase-5-部署與交接)。
 
 ## Layer 1
 
 - Cloudflare Cron `*/5 * * * *` 并行检查 `https://apgo.my/` 与 `https://apgo.my/cart.js`。
-- 10 秒超时；连续两次失败才告警；故障每 60 分钟重报；成功一次即 Recovery。HTTP 429 单独计数：那是 Shopify 在限流探测器而不是网站故障，不计入失败次数。429 后同一目标按 15/30/60 分钟退避；连续观测到 3 次才进入每 6 小时最多一条的摘要，限流恢复不再逐次发送 Recovery。
+- 首頁與購物車 API 各自檢查，連續失敗才判斷中斷。429 單獨記錄，按 15、30、60 分鐘退避，日報列出受限次數。首頁使用 [Shopify Web Bot Auth](docs/HOMEPAGE-AUTH.md)，簽章不保證免受限流。
 - 连续三次超过 5 秒发 Slow Response。
 - D1 保存样本、状态、告警和 Scheduled Time 去重。
-- `CRON_ENABLED` 是上线闸门。初次部署为 `false`；HTTP、D1、Telegram、Heartbeat 验证完成后才改成 `true`。
-- 新 Cron 稳定 24 小时后，删除 `.github/workflows/uptime.yml` 的 `schedule`，只保留手动/Push 诊断。
+- 正式 Worker 使用 `CRON_ENABLED=true`。監控缺口與顧客購物故障分開處理。
 
 ## Layer 2
 
-### 固定購物流程（觀察模式）
+### 固定購物流程（正式監控）
 
-`core-shopping-watch.yml` 由 Cloudflare Dispatcher 在每小時 :15、:45（MYT）派發，並保留手動入口。它獨立跑 APGO MY 的 Android 瀏覽器旅程：首頁 → 固定商品和規格 → 加一件 → 購物車 → Shopify Checkout 摘要。D1 `state` 的 `apgo-my:core-shopping:slot:` 鍵記錄派發與 Actions run ID，測試結果保留在 Actions；觀察期間不寫正式心跳、不發 Telegram。透過 `CORE_SHOPPING_DISPATCH_ENABLED=false` 可單獨暫停派發。
+`core-shopping-watch.yml` 由 Cloudflare Dispatcher 在每小時 :15、:45（MYT）派發，並保留手動入口。它獨立跑 APGO MY 的 Android 瀏覽器旅程：首頁 → 固定商品和規格 → 加一件 → 購物車 → Shopify Checkout 摘要。D1 `state` 的 `apgo-my:core-shopping:slot:` 鍵記錄派發與 Actions run ID，排程輪次回報到 Worker，按時段及執行編號核對。人工測試不計入覆蓋率。確認故障與連續缺報由 Phase 5 分開通知。透過 `CORE_SHOPPING_DISPATCH_ENABLED=false` 可單獨暫停派發。
 
-驗收由 UTC :15 或 :45 時段起算：`node scripts/core-shopping-observation.mjs --start <UTC ISO 時段> --slots 3`；三輪準時通過後從下一個時段開始，用同一命令的 `--slots 96` 驗收 48 小時。測試不填聯絡資料、不付款、不建立訂單。運費規則由現有 Cart API 探測獨立覆蓋。詳見 [12 月結帳審計與回放](docs/CHECKOUT-AUDIT-20261211.md)。
+2026-12-13 至 12-15 的 48 小時驗收，96 輪均準時首次通過，零漏跑、零確認故障。86 輪具完整 HTTP 計數，其中一輪遇過 6 個 429 仍通過。詳見[驗收窗口與重跑指令](docs/MONITORING-PLAN.md)。運費由獨立 Cart API 探測覆蓋。
 
 ### 廣告及發版回歸
 
@@ -119,6 +102,12 @@ V2 只保留每天 MYT 09:37 与每次 `main` 更新后的巡检；旧 Workflow 
 
 ## Layer 4
 
+### Shopify 真人結帳完成率
+
+以最近兩個完整小時的真人完成數除以真人進入數，與過去 28 天同時段的真人中位數比較。未完成量為兩者之差。全量報表、訂單推送與即時成交訊號用來核對零成交。資料不足時保留未知，不能解除既有事件。[判斷門檻及補數核對](docs/shopify-flow/README.md#正式判斷)
+
+### GA4 事件與每日漏斗
+
 认证使用 GitHub OIDC/WIF，不使用或保存 JSON Service Account Key。
 
 每 30 分钟按时段顺序检查 GA4 的已处理数据：`page_view`、`view_item`、`add_to_cart`、`begin_checkout`、`purchase`。
@@ -144,20 +133,24 @@ V2 只保留每天 MYT 09:37 与每次 `main` 更新后的巡检；旧 Workflow 
 - **连续两次才报**（相隔 20 分钟）。信号是确定性的，第二次失败不是「硬币又是正面」，是同一个事实被看到两次。测不准的那一次**维持**计数而不是清零——不然一个又坏又在限流我们的店会永远在 broken / unmeasured 之间跳，永远凑不满两次。
 - **探测哪些商品**：一个固定的 canary（广告商品 / Layer 2 fixture 的第一个）每次都测，因为全店性的故障（运费区域、结账设置、主题发布）在任何商品上都看得到；另外一个轮着测，让只坏一个商品的情况最终也能被发现，同时不用每 20 分钟扫全目录去挣一个限流。
 - **排程走 Dispatcher**：GitHub 对高频 cron 只送达约 18%，所以 `*/20` 那行只是冗余。真正的排程是 Dispatcher Worker 看 `watch` 心跳超过 18 分钟就派发一次。`watch` 是 Layer 4 的快线、不是第五层，但它需要独立心跳，否则排程会跟 GA4 那条绑死。
-- **探测的结论会进到第4层的业务告警里**。第4层判断的是 GA4 已经补齐的时段（2026-10-15 时约 5 小时前），所以问的不是「现在能不能买」而是「那时能不能买」：探测留 12 小时滚动记录，告警里那一行读的是覆盖该时段（前后各放宽 20 分钟，因为探测 20 分钟一次、窗口 30 分钟，严格落在窗口内的常常只有一次）的运行结果。
+- **探测的结论会进到第4层的业务告警里**。第4层判断的是 GA4 已经补齐的时段（2026-10-15 时约 5 小时前），所以问的不是「现在能不能买」而是「那时能不能买」：探测留 48 小时滚动记录，告警里那一行读的是覆盖该时段（前后各放宽 20 分钟，因为探测 20 分钟一次、窗口 30 分钟，严格落在窗口内的常常只有一次）的运行结果。
 - 探测只提供佐证。成功加购并拿到运费不能证明付款成功，仍需核对实际成交和 GA4 追踪。
-- **`mode: observe` 起步**（`storefront_watch.mode`），**2026-10-15 起 armed**：连续两次（相隔 20 分钟）判坏就发 🔴「机器人加购后结不了账」，恢复再发一条。依据：09-21 到 10-15 跑了 1,759 次，一次连续判坏都没有（没有任何 `would_alert`）；抽样 40 次里有一次单次 503，被「连续两次」挡掉。开的原因是 GA4 报表晚了 3 小时以上、第 4 层判断的是约 5 小时前的时段，加购和运费坏掉要快速发现只剩它。要回退把 `mode` 改回 `observe`。
+- 商品資料明確 404 時可暫時排除並補測。遇首個 429 即停止該輪並遵守 `Retry-After`。Phase 5 接管時，探測腳本保留觀測結果，由 Worker 判斷通知及恢復。
 
 排程由 Dispatcher Worker 的 Cloudflare Cron（`*/5`）负责：读取 `/health`，Layer 4 心跳 ≥28 分钟就 `workflow_dispatch` 一次 `realtime`；UTC 04:25 / 06:55 之后各派发一次 `daily-primary` / `daily-confirm`；UTC 14:00（Asia/Kuala_Lumpur 22:00）派发 `evening-summary`；Layer 3 心跳 >90 分钟派发 self-health。GitHub 自己的 `19,49 * * * *` 与 daily cron 保留作冗余——GitHub 对高频 cron 只送达约 18%，对每日 cron 会晚 4–6 小时，不能单独依赖。KV 锁、D1 日报去重、最近 15 分钟已有 run、以及失败后 60 分钟退避都会阻止重复派发。
 
-正常状态不发送逐次成功消息。业务异常、监控心跳延迟及其恢复仍即时通知；除此之外只在每天 22:00 发送一次汇总，列出各层状态、当天 Shopify push 订单数，以及 GA4 已结算时段的 `begin_checkout → purchase` 完成率。未完成数是 GA4 事件差值，用来发现 checkout abandonment 上升；不冒充 Shopify 后台的逐笔名单。可选 Shopify Admin 聚合观察目前关闭，因此日报不会显示「尚未接通」之类的无行动价值提示。
+APGO MY 已由 Worker 在 22:00 起處理當天日報。舊 `evening-summary` 工作即使被派發，也會先檢查接管設定並退出。日報使用 Shopify 真人完成率，GA4 異常另列為待核對。
+
+### 仍由 GA4 独立发送的规则
+
+以下重报策略只适用于保留独立通知的 GA4 规则。APGO MY 的结账完成率交由 Phase 5 处理。
 
 - 告警送达：首次触发后状况持续，按 `realert_schedule_hours: [1, 2, 3]` 在 +1h、+2h、+3h 各提醒一次，之后每 3 小时，每条注明「第 N 次提醒，已持续 X」；恢复时发 🟢（静默）。文案带「先查什么」（运费 / 折扣 / 库存 / 结账设置 / 主题或 app 更新）和当时正在产生加购的商品页（按 `unifiedScreenName` 拆，**取的是被判断的那个时段**，不是发告警的那一刻）。2026-09-15 的 free-shipping 事故在旧的 6 小时平铺重报下 00:46 响过一次后 07:16 才再响，中间被淹没在杂讯里。
 - Collection：Layer 1 正常、同期中位数 ≥10、连续两个窗口 page_view=0。
 - ATC：同期中位数 ≥8、连续两个窗口 add_to_cart=0。
 - Checkout：当前 ATC ≥5、同期 Checkout ≥2、连续两个窗口 Checkout=0。 2026-09-15 00:46 / 07:16 MYT 两次触发（ATC 5 / 7）经店主确认是真实事件：广告商品的 free shipping 被误关，顾客加购后不结账——**不要用「Shopify 最近有别的订单」压掉这条**，别的商品有人下单不能证明广告商品的结账没坏（#58 曾这么做，已回退）。
-- 「连续两个窗口」要求样本相邻。相隔超过 45 分钟或数据不足会中断连续计数。日报以实际判断过的业务时段计算覆盖率，低于 80% 记 `REALTIME_COVERAGE_LOW`。另列排程执行覆盖率。仅有旧版执行时间的记录和迁移首个不完整日期不参与业务覆盖判断。
-- 结账完成率用 2 小时滚动窗口。解除时需至少 15 次开始结账、同期基线至少 8 次、至少 14 个有效基线日、完整数据及完成率回到平时的 50% 或以上。样本不足时保留待确认。APGO MY 优先用 Shopify 工作阶段，每半小时接收报表。新鲜数据不足时由 GA4 备援，未解除的事件保留原来源。详见 [Shopify Flow 正式监控](docs/shopify-flow/README.md)。
+- 「连续两个窗口」要求样本相邻。相隔超过 45 分钟或数据不足会中断连续计数。GA4 覆盖统计以实际判断过的业务时段计算覆盖率，低于 80% 记 `REALTIME_COVERAGE_LOW`。另列排程执行覆盖率。仅有旧版执行时间的记录和迁移首个不完整日期不参与业务覆盖判断。
+- 结账完成率用 2 小时滚动窗口。解除时需至少 15 次开始结账、同期基线至少 8 次、至少 14 个有效基线日、完整数据及完成率回到平时的 50% 或以上。样本不足时保留待确认。APGO MY 优先用 Shopify 真人工作阶段，每半小时接收报表。新鲜数据不足时由 GA4 备援，未解除的事件保留原来源。详见 [Shopify Flow 正式监控](docs/shopify-flow/README.md)。
 - 偏离带规则 `add_to_cart_drop` / `begin_checkout_drop` **2026-09-21 退役**（observe 09-08，armed 09-11）。拿 35 天已结算数据回放：`add_to_cart_drop` 触发 3 次（20260902-1800、20260905-2000、20260907-1930），**每一次成交都在同时段中位数之上**，其中两次的下一格分别是 500% 和 600%——一分钱没丢；它还要求当前值 >0，所以「加购完全归零」这个最该报的情况它反而不报，而那本来就归 `add_to_cart_zero` 管。`begin_checkout_drop` 35 天**零触发**，连 9/15 免运费事故的两个窗口都没抓到。
 - 9/15 真事故的签名是**加购正常甚至偏高、进结账归零、成交归零**——人一直在加购，就是没人结账。这正是零检测规则在看的东西；偏离带规则一直在它周围量，从没量到它。阈值留在 `ga4.realtime.drop` 里没删，是为了让诊断能拿新数据重新定价，不必从头吵一遍。
 - `purchase_tracking_gap` 维持 observe。要求最近 20 分钟内检查过订单，且在 GA4 对应半小时内有明确标记为 web 的订单，同期购买中位数至少 1、实际购买事件为 0，连续三段才记录。订单推送缺少来源时无法据此判断追踪异常。
@@ -177,19 +170,19 @@ Content-Type: application/json
 
 - Shopify：Flow「Order created → Send HTTP request」，body 用 Liquid 模板填订单 ID、创建时间与 test；`source` 是可选字段，用来以后排除 POS / draft，Worker 只保留 `web` / `pos` / `draft` / `mobile` / `api` / `other` 粗分类，旧的四字段 payload 继续有效。WooCommerce / 自建站 / Make 同样格式。
 - Worker 以 `orderId` 去重（平台重试不会重复计数），`test: true` 直接丢弃，订单时间保存在 D1 `state` 的 `<site>:orders:log`（保留 35 天），最新一笔在 `<site>:orders:last` 供 GA4 交叉检查读取。
-- 每 10 分钟评估「距上一单多久」。08:00–24:00 MYT 使用 7 小时阈值；00:00–08:00 的自然夜间空档使用 9 小时，08:00 后仍没有新订单则立刻回到 7 小时判断。超过当前阈值两倍算 critical，6 小时内不重复。**恢复必须由新订单触发**，阈值变化永远不会产生「订单恢复了」。
+- 每 10 分钟评估「距上一单多久」。08:00–24:00 MYT 使用 7 小时阈值；00:00–08:00 的自然夜间空档使用 9 小时，08:00 后仍没有新订单则立刻回到 7 小时判断。Phase 5 将长时间无订单列为待核对。**恢复必须由新订单触发**，阈值变化永远不会产生「订单恢复了」。
 - 为什么是一个固定值而不是分时段的模型：455 笔真实订单（2026-09-09 至 09-20）显示间隔中位数 19 分钟、p90 1h19m，正常日最长间隔 5h51m，唯一更长的 8h01m 是 09-15 免运费事故。拿这批数据回放，7 小时只触发一次（就是那次事故），4 小时触发 9 次且全部落在老板确认正常的日子。旧的分桶 p90 模型做不到：4 小时窗口在正常情况下有 3.6% 的时间是零订单，同一个小时桶的订单数从 4 到 17 不等，分布宽度盖过了信号——这就是它在三个健康日里响了 11 次的原因。
 - 这条规则**刻意是慢的兜底**，回答「生意是不是真的停了」。快速发现结账坏掉是漏斗规则的事：09-15 那次 GA4 在 00:46 就响了，比 7 小时的间隔规则早五个小时。
-- 告警文案里带同时段流量（读 GA4 侧写的 `<site>:ga4:realtime:last`）：流量正常 → 「重点查结账」；流量也低 → 「可能是广告停了或淡时段」。**流量从不用来压制告警**，只用来指方向；GA4 数据太旧就明说读不到。
+- 先核對推送是否新鮮。Shopify 或 GA4 已有新成交、訂單推送卻沒有更新時，應排查資料來源。
 - 心跳 detail 里带 `observedMaxGapMinutes` 与 `observedP90GapMinutes`（最近 28 天实测），阈值要调时看这两个数字，不要凭感觉。
 - 推送源自身的健康单独看：从未收到推送记 `orders_push_missing`；超过 24 小时没有任何推送记 `orders_push_stale` 并提示先检查 Flow，而不是把它读成零销售。
-- 启用方式（每站点）：`config/sites.json` 加 `"orders": {"source": "push", "tokenEnv": "ORDER_EVENT_TOKEN_<SITE>"}` 并 `npm run generate:sites`；GitHub secret `ORDER_EVENT_TOKEN_<SITE>` 放一串随机值（部署 Workflow 在 secret 存在时才上传，不存在则跳过）；平台侧用同一个值当 Bearer。Worker var `ORDERS_MODE`：observe 只写 `would_alert` / `would_recover`；**2026-09-11 起 armed，2026-09-21 换成固定阈值**。要回退成静默把它改成 `observe` 再部署即可，阈值本身在 `ORDER_LIMITS.gapMinutes`。
+- 启用方式（每站点）：`config/sites.json` 加 `"orders": {"source": "push", "tokenEnv": "ORDER_EVENT_TOKEN_<SITE>"}` 并 `npm run generate:sites`；GitHub secret `ORDER_EVENT_TOKEN_<SITE>` 放一串随机值（部署 Workflow 在 secret 存在时才上传，不存在则跳过）；平台侧用同一个值当 Bearer。Worker var `ORDERS_MODE`：observe 只写 `would_alert` / `would_recover`；**2026-09-11 起 armed，2026-09-21 换成固定阈值**。Phase 5 接管後由 Worker 集中判斷。單改 `ORDERS_MODE` 不會停用正式通知。
 
 ### Shopify abandoned checkout 聚合观察
 
-- **目前为 `off`，APGO MY 没有配置 Custom App。** 现有 GA4 completion、订单 push、Layer 2 浏览器旅程与公开购物车/运费探测继续负责异常发现；这已经覆盖“结账完成率下降、订单停止、店面路径异常”，但不能给出 Shopify 精确 abandoned 数量，也不能单凭结果认定某个支付供应商是根因。
-- Error Monitor 每 30 分钟读取一次与 GA4 对齐的已结算两小时 cohort，调用 Admin GraphQL [`abandonedCheckoutsCount`](https://shopify.dev/docs/api/admin-graphql/2026-10/queries/abandonedCheckoutsCount)，只筛 `recovery_state:not_recovered`。D1 的 `<site>:shopify:abandoned:latest` 与 `:log` 仅保存窗口、count、precision 与检查时间，保留 35 天。
-- 第一阶段固定为 `observe`：不单独发 Telegram，不把 API 失败当成 0，也不影响现有 Layer 1–4。22:00 日报会另外读取当天截至 GA4 cutoff 的聚合总数。至少积累 7 天后，才根据真实分布决定是否把它作为 GA4 checkout-completion 异常的确认条件。
+- **目前为 `off`，APGO MY 没有配置 Custom App。** 现有 Shopify 真人结账报表、GA4、订单 push、Layer 2 浏览器旅程与公开购物车/运费探测继续负责异常发现；这已经覆盖“结账完成率下降、订单停止、店面路径异常”，但不能给出 Shopify 精确 abandoned 数量，也不能单凭结果认定某个支付供应商是根因。
+- 仅在启用此选配功能后，Error Monitor 每 30 分钟读取一次与 GA4 对齐的已结算两小时 cohort，调用 Admin GraphQL [`abandonedCheckoutsCount`](https://shopify.dev/docs/api/admin-graphql/2026-10/queries/abandonedCheckoutsCount)，只筛 `recovery_state:not_recovered`。D1 的 `<site>:shopify:abandoned:latest` 与 `:log` 仅保存窗口、count、precision 与检查时间，保留 35 天。
+- 選配查詢只作 `observe`，API 失敗不當成零。現行日報顯示的未完成工作階段數量，無法代替 Shopify 後台逐筆棄單統計。
 - Shopify Custom App 只授予 `read_orders`；安装/操作账号还要有 `manage_abandoned_checkouts`。Repository variable `SHOPIFY_ADMIN_SHOP_APGO_MY` 填 `*.myshopify.com`，Repository secret `SHOPIFY_ADMIN_ACCESS_TOKEN_APGO_MY` 放 Admin API token。部署 Error Monitor 时会在值存在的情况下上传到 Worker；两者任一缺失时保持 `not_configured`。
 
 ### 调查员（告警后的自动排查，阶段 1a）
@@ -209,16 +202,9 @@ HTTP 429 是 Shopify 在限流探测自己，不是店铺故障（和 Layer 1 �
 
 ## 讯息静默策略
 
-所有讯息都进同一个 Telegram 群，但只有需要有人**现在**处理的才响铃（`disable_notification=false`），其余静默送达（进群不响）：
+Phase 5 的購物、運費、成交及監控資料通知按[通知分級](docs/PHASE4-PREVIEW.md#店主會知道什麼)處理。緊急通知響鈴，待核對、恢復和營運日報靜音。專用告警仍由各自的發送程式決定是否響鈴。
 
-| 响铃 | 静默 |
-|---|---|
-| Layer 1 连续失败（down） | Layer 1 recovery / throttled / slow |
-| Layer 3 Critical Cart Error（Shopify 5xx） | Layer 3 Browser Error Digest |
-| 心跳 critical（stale） | 心跳 delayed / recovery |
-| Layer 4 业务规则（armed）首报与重报 | Layer 4 恢复 🟢、日报数据质量 |
-| 订单心跳 warning / critical | 订单心跳 recovery、推送缺失/停滞提示 |
-| Layer 4 日报 armed 告警 | Workflow 失败通知、Dispatcher 失败通知 |
+Workflow 失败通知、Dispatcher 失败通知 |
 | 调查员 🔎（跟在业务告警后面） | — |
 
 原因：只要杂讯和真事在手机上长得一样，剩下的杂讯就会持续消耗对这个群的信任；让「响」稀有而且只对应真事。
@@ -256,12 +242,8 @@ Variables：`GCP_WIF_PROVIDER`、`MONITOR_WORKER_URL`、`MONITOR_DISPATCHER_URL`
 5. 手动跑 Layer 2、Layer 3 self-test、Layer 4 validate；全部通过后才将 `CRON_ENABLED` 改为 `true`。
 6. Cron 开启后等待实际的 5 分钟触发，确认 `/health` 返回 200 且包含新鲜的 Layer 1 Heartbeat，再启用 GitHub Browser/Self-health schedules。
 
-新环境最初应保持 `MONITOR_MODE=shadow`、Schedule 关闭。当前 APGO 已按用户明确批准完成部分切换：`MONITOR_MODE=live`、`MONITOR_SCHEDULE_ENABLED=true`、`MONITOR_LAYER4_PAUSED=true`。旧 Theme Layer 2 已停用，旧自检缩减为 GA4-only，继续保留 GA4 的定时补跑能力；没有双份 Layer 2/Layer 3 自测。
+新環境先保持 `MONITOR_MODE=shadow` 並停用排程。APGO MY 已完成正式切換。9 月遷移資料保留在[遷移紀錄](docs/MIGRATION.md)、[分階段切換](docs/CUTOVER-LAYER23.md)及[最終交接](docs/FINAL-CUTOVER.md)。
 
-完整迁移、GitHub App、WIF、Secrets 与回退步骤见 `docs/MIGRATION.md`。
-
-当前迁移状态（2026-09-03）：GitHub App、WIF、Worker 与 D1 已完成；此前 Layer 2 Post-deploy `3/3`、Daily `3/3` 通过，本次切换前追加 Daily 亦为 `15/15` 首次通过、无漏测/限流、证据扫描干净。用户随后批准不等 48 小时，现已部分 Live；六小时 Codex 复查已取消。中央 Live 自检与旧 GA4-only Watchdog 均已云端验证通过。新一次更新后浏览器批次仍在运行，首次 Live Daily 心跳待下一次每日任务确认，不把旧 Shadow 成功冒充 Live 心跳。「27 笔交易但营收为零」是服务账号的 `REVENUE_DATA` 读取限制，权限调整和中央 GA4 验收继续暂缓。尚未删除旧监控代码或撤销其凭证，本次未部署 Worker、未修改顾客页面。详情见 `docs/CUTOVER-LAYER23.md` 和 `docs/HANDOFF.md`。
-
-紧急回退：先把 `CRON_ENABLED` 改回 `false` 部署；Theme 错误监控 snippet 本身所有发送均为 fail-safe，不会阻挡页面或购物车。Dispatcher 排程回退：`SCHEDULER_ENABLED=false` 重新部署 dispatcher，GitHub 自身的 cron 与每小时 watchdog 继续运作。
+回退時先確認範圍。只回退結帳口徑時，按 [Flow 說明](docs/shopify-flow/README.md#真人對照與內部複查)操作。回退正式發送時，先依[交接程序](docs/PHASE4-PREVIEW.md#phase-5-部署與交接)撤銷接管。停用 `CRON_ENABLED` 會中止整個 Worker 的定時判斷及日報。停用 Dispatcher 的 `SCHEDULER_ENABLED` 也會停止核心購物派工，GitHub 備用排程無法覆蓋這項工作。
 
 Dispatcher 排程已于 2026-09-09 16:54 MYT 上线（Version `a5921cbc`，`SCHEDULER_ENABLED=true`、`SCHEDULER_DRY_RUN=false`），证据见 `docs/FINAL-CUTOVER.md`。Worker 之间读 `/health` 必须走 Service Binding（`env.MONITOR`），直接 fetch 另一个 workers.dev 会被 Cloudflare 以 1042 拒绝。原上线顺序供新环境参考：合并时 `SCHEDULER_ENABLED=false` → 改 `true` + `SCHEDULER_DRY_RUN=true` 部署并看 ≥2 小时的 `scheduler_tick` 日志 → `SCHEDULER_DRY_RUN=false` 部署，观察 `/health` 的 `layer4.ageSeconds` 连续 2 小时不超过 40 分钟、无重复业务 Telegram。
