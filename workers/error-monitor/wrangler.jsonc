@@ -7,6 +7,7 @@
   "vars": {
     "CRON_ENABLED": "true",
     "MONITOR_MODE": "live",
+    "HUMAN_CHECKOUT_RATES": "true",
     // Compare scheduled core receipts with the dispatch ledger. No paging.
     "CORE_SHOPPING_HEALTH": "observe",
     // Internal projections only. No delivery capability.

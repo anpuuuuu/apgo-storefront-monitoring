@@ -38,6 +38,7 @@ function sample(all, human, start, last, log, now) {
   const { starts, completed } = full;
   const { humanStarts } = part;
   const valid = [full.sessions, starts, completed, humanStarts].every(count)
+    && (part.humanCompleted === undefined || part.humanCompleted <= completed)
     && full.sessions > 0 && completed <= starts && starts <= full.sessions && humanStarts <= starts;
   const sales = orderCounts(last, log, start, now);
   return { t: start, starts, completed, humanStarts, valid,
@@ -89,7 +90,8 @@ export async function observeCheckout(env, clock = Date.now) {
   const row = sample(all, human, end - hour, last, log, now);
   if (!row) return;
   const checkedAt = iso(now);
-  const partialCompleted = all.partial?.t === end && count(all.partial.completed) ? all.partial.completed : null;
+  const partialCompleted = all.partial?.t === end && count(all.partial.completed)
+    ? Math.max(all.partial.completed, human.partial?.humanCompleted ?? 0) : null;
   const record = {
     ...row, scheduledAt: iso(scheduled), allAt: all.receivedAt, humanAt: human.receivedAt, checkedAt,
     partialCompleted, elapsedSeconds: (now - row.t) / 1000, first,

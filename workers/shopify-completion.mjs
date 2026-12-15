@@ -37,7 +37,22 @@ function period(indexed, end) {
   return { starts, completed, rate: starts ? completed / starts : null };
 }
 
-export function checkoutSignal(history, end, orders = null) {
+// Never join two different deliveries, or infer human completions from totals.
+export function humanCheckoutHours(all, human) {
+  if (!human || human.scheduledAt !== all.scheduledAt || human.hours?.length !== 48
+    || all.hours.length !== 48) return null;
+  const hours = [];
+  for (const [i, full] of all.hours.entries()) {
+    const { t, humanSessions: sessions, humanStarts: starts, humanCompleted: completed } = human.hours[i];
+    if (t !== full.t || ![sessions, starts, completed].every(count) || completed > starts
+      || starts > sessions || sessions > full.sessions || starts > full.starts || completed > full.completed
+      || starts - completed > full.starts - full.completed) return null;
+    hours.push({ t, sessions, starts, completed });
+  }
+  return { hours };
+}
+
+export function checkoutSignal(history, end, orders = null, all = null) {
   const indexed = new Map(history.hours.map(row => [row.t, row]));
   const current = period(indexed, end);
   const days = Array.from({ length: 28 }, (_, i) => period(indexed, end - (i + 1) * DAY)).filter(Boolean);
@@ -49,6 +64,19 @@ export function checkoutSignal(history, end, orders = null) {
     status: 'unknown', reason: 'missing_hours',
   };
   if (!current) return result;
+  if (all) {
+    const full = period(new Map(all.hours.map(row => [row.t, row])), end);
+    if (!full) return { end, orders, status: 'unknown', reason: 'missing_hours' };
+    Object.assign(result, {
+      basis: 'human', allStarts: full.starts, allCompleted: full.completed,
+      excludedStarts: full.starts - current.starts, incomplete: current.starts - current.completed,
+      baselineIncomplete: days.length >= 14 ? median(days.map(d => d.starts - d.completed)) : null,
+    });
+    // A human zero alone must never bypass the independent stop checks as a rate drop.
+    if (!current.completed && current.starts >= 8 && (full.completed || orders !== 0)) {
+      return { ...result, reason: full.completed || orders > 0 ? 'conflicting_sales' : 'missing_orders' };
+    }
+  }
   if (current.starts >= 8 && !current.completed && orders === 0) {
     return { ...result, status: 'abnormal', reason: 'zero_with_no_orders' };
   }
@@ -81,7 +109,9 @@ export function hourlyReview(previous, snapshot, orders, now, minimum = 8) {
 // complete stop. For a rate drop require two distinct adjacent hourly windows.
 function corroborates(previous, snapshot, signal) {
   const gap = Date.parse(snapshot.scheduledAt) - Date.parse(previous?.scheduledAt);
-  return signal.status === 'abnormal' && gap >= 15 * 60_000 && gap <= 45 * 60_000
+  return previous?.basis === signal.basis
+    && (signal.basis !== 'human' || Date.parse(signal.humanAt) - Date.parse(previous?.humanAt) >= 12 * 60_000)
+    && signal.status === 'abnormal' && gap >= 15 * 60_000 && gap <= 45 * 60_000
     && previous.status === 'abnormal' && Date.parse(snapshot.receivedAt) - Date.parse(previous.receivedAt) >= 12 * 60_000
     && (signal.end - previous.end === HOUR
       || (signal.end === previous.end && previous.reason === 'zero_with_no_orders' && signal.reason === previous.reason));
