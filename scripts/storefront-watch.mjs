@@ -9,7 +9,7 @@
    actually check out with.
 
    Public cart endpoints only. It never opens the checkout page, never touches
-   payment, never creates an order, and it clears the cart when it is done.
+   payment, never creates an order, and it discards the isolated cart on throttling.
    The requests carry a probe user agent and run no JavaScript, so they do not
    appear in GA4 and cannot contaminate the numbers the Layer 4 rules read.
 
@@ -114,24 +114,37 @@ const runIndex = Number(previous?.runIndex) || 0;
 const { handles: allHandles, ...handleSource } = await watchHandles();
 const excluded = watchExclusions(dryRun ? null : await getState(EXCLUDED_KEY), [], Date.now());
 const samples = [];
+// A new anonymous cart does not buy another request budget. Share the
+// first throttle across both products and any 404 replacements.
+let retryAt = Number(previous?.retryAt) > Date.now() ? previous.retryAt : 0;
+const cooling = Boolean(retryAt);
+function onThrottle(seconds) {
+  // Never resume within this run. Allow the normal 20 min tick unless
+  // Shopify explicitly asks for more time.
+  retryAt = Date.now() + Math.max(15 * 60, seconds || 0) * 1000;
+}
 const { handles, results, gone, replaced } = await watchBatch(allHandles, {
   canaries: Number(settings.canaries) || 1,
   rotating: Number(settings.rotating) || 1,
   runIndex, recheck: previous?.recheck,
 }, excluded, async (handle, extra, index) => {
+  const unavailable = reason => ({ handle, title: handle, probe: null,
+    judgement: { status: 'unmeasured', reasons: [reason] } });
+  if (retryAt) return unavailable('Shopify 429 退避中，未發出請求');
   if (index) await sleep(Number(settings.pause_ms) || 4_000);
   // A fresh client per product means a fresh cart cookie, so the cart starts
   // empty and one product's failure cannot contaminate the next.
   const meter = throttles.tracker(site.baseUrl);
   samples.push(meter);
-  const client = createStorefrontClient({ baseUrl: site.baseUrl, onResponse: meter.record });
+  const client = createStorefrontClient({
+    baseUrl: site.baseUrl, onResponse: meter.record, rateLimitRetries: 0, onThrottle,
+  });
   const product = await fetchProduct(client, handle).catch(() => {
-    // Preserve counters even if the product request times out after a 429.
+    // Preserve counters even if reading the product fails.
     console.log(JSON.stringify({ event: 'watch_http_interrupted', http429: throttles.combine(samples.map(s => s.summary())) }));
     return null;
   });
-  const unavailable = reason => ({ handle, title: handle, probe: null,
-    judgement: { status: 'unmeasured', reasons: [reason] } });
+  if (retryAt) return unavailable('Shopify 429，暫停本輪探測');
   if (product?.missing) return { ...unavailable('商品 404，暫停探測七天'), missing: true };
   if (!product) return unavailable('無法讀取商品，保留原探測目標');
   if (extra && !product.variants.some(v => v.available))
@@ -144,6 +157,8 @@ const nowMs = Date.now();
 const { verdict, shouldAlert, recovered, next, confirmed, coverageChanged } =
   assessWatch(previous, results, nowMs, settings, gone);
 const mode = !dryRun && await delegatedNotifications() ? 'observe' : settings.mode || 'observe';
+next.retryAt = retryAt;
+if (cooling) next.runIndex = runIndex;
 next.measured = verdict.measured;
 next.excluded404 = gone.length;
 next.replaced = replaced;
@@ -154,7 +169,7 @@ next.failure = !failures.length ? null : failures.every(r => r.probe?.cart?.item
   : failures.every(r => !r.probe?.cart?.itemCount) ? 'cart' : 'mixed';
 const http429 = throttles.combine(samples.map(s => s.summary()));
 const summary = {
-  http429,
+  http429, retryAt, cooling,
   event: 'storefront_watch',
   mode,
   status: verdict.status,
@@ -187,7 +202,7 @@ if (gone.length) {
    rolling log for it to read. */
 await setState(LOG_KEY, appendWatchLog(await getState(LOG_KEY), {
   at: nowMs,
-  http429, excluded404: gone.length, replaced,
+  http429, retryAt, cooling, excluded404: gone.length, replaced,
   status: verdict.status,
   measured: verdict.measured,
   broken: verdict.broken,

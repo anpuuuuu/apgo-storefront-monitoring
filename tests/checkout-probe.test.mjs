@@ -174,12 +174,13 @@ test('a 429 is the probe being throttled, never a broken store', async () => {
   const waits = [];
   const recovering = createStorefrontClient({ baseUrl: 'https://apgo.my', fetchImpl: burst.fetchImpl, sleep: async (ms) => { waits.push(ms); } });
   const catalog = await fetchCatalog(recovering);
+  assert.equal((await recovering.request('/cart.js')).status, 200); // Only GET can retry.
   const passed = await probeProduct(recovering, catalog[0], ADDRESS, { sleep: async () => {} });
   assert.equal(passed.rateLimited, false, 'a burst that cleared is not reported as throttled');
   assert.equal(passed.add.status, 200);
   assert.deepEqual(waits, [5_000, 10_000], 'exponential backoff between retries');
 
-  // Retry-After wins over the exponential default, capped.
+  // Retry-After wins over the exponential default.
   const polite = fakeStore({ throttleFirst: 1, retryAfter: 7 });
   const politeWaits = [];
   const client = createStorefrontClient({ baseUrl: 'https://apgo.my', fetchImpl: polite.fetchImpl, sleep: async (ms) => { politeWaits.push(ms); } });

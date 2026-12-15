@@ -29,15 +29,25 @@ test('only the stage, 429 count and subsequent success survive a browser burst',
 
 test('product fetch, shipping retries and best-effort cleanup count before final verdict', async () => {
   const a = throttles.tracker(baseUrl), b = throttles.tracker(baseUrl);
-  const codes = [429, 200, 429, 429, 200, 429, 429, 429];
+  const codes = [429, 200, 429, 429, 200, 429];
   const client = createStorefrontClient({ baseUrl, onResponse: a.record, sleep: async () => {},
     fetchImpl: async () => new Response('{}', { status: codes.shift() }) });
   assert.equal((await client.request('/products/fixture.js')).status, 200);
   assert.equal((await client.request('/cart/shipping_rates.json?postcode=private')).status, 200);
   assert.equal((await client.request('/cart/clear.js', { method: 'POST' })).status, 429);
   b.record('/cart/clear.js', 200, 'POST');
-  assert.deepEqual(throttles.combine([a.summary(), b.summary()]), { responses: 9, stages: {
-    product: { hits: 1, recovered: 1 }, rates: { hits: 2, recovered: 1 }, clear: { hits: 3, recovered: 0 },
+  assert.deepEqual(throttles.combine([a.summary(), b.summary()]), { responses: 7, stages: {
+    product: { hits: 1, recovered: 1 }, rates: { hits: 2, recovered: 1 }, clear: { hits: 1, recovered: 0 },
   } });
   assert.equal(codes.length, 0);
+});
+
+test('never truncate long waits or retry a write',async()=>{
+  for(const [method,after] of [['GET','300'],['GET',new Date(Date.now()+600_000).toUTCString()],['POST','1']]){
+    let calls=0;
+    const client=createStorefrontClient({baseUrl,sleep:async()=>assert.fail('no retries'),
+      fetchImpl:async()=>{calls++;return new Response(null,{status:429,headers:{'retry-after':after}});}});
+    assert.equal((await client.request('/cart.js',{method})).status,429);
+    assert.equal(calls,1);
+  }
 });

@@ -30,6 +30,19 @@ export function isRateLimited(response) {
   return Number(response?.status) === 429;
 }
 
+// Shopify can supply either delta seconds or an HTTP date. A missing
+// header gives no licence to retry immediately.
+export function retryAfterSeconds(value, now = Date.now()) {
+  const raw = String(value ?? '').trim();
+  if (!raw) return null;
+  if (/^\d+$/.test(raw)) {
+    const seconds = Number(raw);
+    return Number.isSafeInteger(seconds * 1000 + now) ? seconds : null;
+  }
+  const until = /GMT$/i.test(raw) ? Date.parse(raw) : NaN;
+  return Number.isFinite(until) ? Math.max(0, Math.ceil((until - now) / 1000)) : null;
+}
+
 /* Minimal cookie jar: Shopify keys the anonymous cart on the `cart` cookie,
    so every request after /cart/add.js must send it back. */
 export function createStorefrontClient({
@@ -37,6 +50,7 @@ export function createStorefrontClient({
   fetchImpl = globalThis.fetch,
   userAgent = PROBE_USER_AGENT,
   onResponse,
+  onThrottle,
   timeoutMs = 15_000,
   rateLimitRetries = 2,
   backoffMs = 5_000,
@@ -71,12 +85,15 @@ export function createStorefrontClient({
         headers: { 'user-agent': userAgent, accept: 'application/json', ...(cookie ? { cookie } : {}), ...headers },
       });
       onResponse?.(response.url || base + path, response.status, method);
+      const retryAfter = retryAfterSeconds(response.headers?.get?.('retry-after'));
+      if (isRateLimited(response)) onThrottle?.(retryAfter);
       absorb(response);
-      const text = await response.text();
+      // A failed 429 body read must not hide the status and trigger a cleanup.
+      if (isRateLimited(response)) await response.body?.cancel?.().catch(() => {});
+      const text = isRateLimited(response) ? '' : await response.text();
       let json = null;
       try { json = JSON.parse(text); } catch { /* not JSON */ }
-      const retryAfter = Number(response.headers?.get?.('retry-after'));
-      return { status: response.status, ok: response.ok, json, text: text.slice(0, 300), retryAfter: Number.isFinite(retryAfter) ? retryAfter : null };
+      return { status: response.status, ok: response.ok, json, text: text.slice(0, 300), retryAfter };
     } finally {
       clearTimeout(timer);
     }
@@ -86,9 +103,11 @@ export function createStorefrontClient({
      and the caller then reports that honestly rather than waiting minutes. */
   async function request(path, options = {}) {
     let response = await once(path, options);
+    if ((options.method || 'GET') !== 'GET') return response;
     for (let attempt = 0; isRateLimited(response) && attempt < rateLimitRetries; attempt += 1) {
+      if (response.retryAfter * 1_000 > maxBackoffMs) break;
       const waitMs = response.retryAfter > 0
-        ? Math.min(response.retryAfter * 1_000, maxBackoffMs)
+        ? response.retryAfter * 1_000
         : Math.min(backoffMs * (2 ** attempt), maxBackoffMs);
       await sleep(waitMs);
       response = await once(path, options);
@@ -204,8 +223,8 @@ function responseError(response) {
   return `HTTP ${response.status}${response.text ? ` ${response.text.slice(0, 120)}` : ''}`;
 }
 
-/* One product through the funnel: clear → add 1 → read cart → ask shipping
-   rates for the address → clear. Returns a plain record; never throws. */
+/* Each product starts in a disposable anonymous cart. After an HTTP 429
+   abandon the cookie locally instead of sending another request to clear it. */
 export async function probeProduct(client, product, address, { pollAttempts = 6, pollDelayMs = 1_000, sleep = defaultSleep } = {}) {
   const variant = (product.variants || []).find((entry) => entry.available) || (product.variants || [])[0];
   const result = {
@@ -241,6 +260,7 @@ export async function probeProduct(client, product, address, { pollAttempts = 6,
     if (!cart.ok) {
       result.rateLimited = result.rateLimited || isRateLimited(cart);
       result.error = `cart.js ${responseError(cart)}`;
+      if (result.rateLimited) return result;
     }
 
     const path = `/cart/shipping_rates.json?${shippingQuery(address)}`;
@@ -265,7 +285,9 @@ export async function probeProduct(client, product, address, { pollAttempts = 6,
   } catch (error) {
     result.error = String(error?.message || error).slice(0, 200);
   } finally {
-    try { await client.request('/cart/clear.js', { method: 'POST' }); } catch { /* best effort */ }
+    if (!result.rateLimited) {
+      try { await client.request('/cart/clear.js', { method: 'POST' }); } catch { /* best effort */ }
+    }
   }
   return result;
 }

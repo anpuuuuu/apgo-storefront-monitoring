@@ -269,3 +269,58 @@ test('a retired shipping incident cannot announce recovery on a later substitute
   assert.deepEqual([...change.events,...next.events],[]);
   assert.equal(shot({review:null},now,prior).events[0].type,'recovery');
 });
+
+test('shipping halts at the first 429 across all carts, respects Retry-After and keeps an incident open',async t=>{
+  await withLab(async lab=>{
+    t.mock.method(globalThis,'setTimeout',(fn,delay,...args)=>{
+      if (delay===4000) queueMicrotask(()=>fn(...args));
+      return 0;
+    });
+    const paths=['/products/a.js','/cart/add.js','/cart.js','/cart/shipping_rates.json','/cart/clear.js'];
+    let stop, calls=[];
+    lab.shop=path=>{
+      calls.push(path);
+      if (path===stop) return new Response(null,{status:429,headers:{
+        'Retry-After':path===paths[2]?new Date(Date.now()+30*m).toUTCString():'1800',
+      }});
+      if(path.startsWith('/products/')) return Response.json({title:'test',variants:[{id:1,available:true}]});
+      if(path===paths[2])return Response.json({item_count:1});
+      if(path===paths[3])return Response.json({shipping_rates:[{name:'MY',price:3}]});
+      return Response.json({});
+    };
+    const run=async minute=>{
+      lab.minute=minute;
+      lab.put('probe:watch:handles',{handles:['a','b','c'],adTargets:3,refreshedAt:iso(Date.now())});
+      await import('../scripts/storefront-watch.mjs?limited=' + minute);
+      return lab.get('probe:watch');
+    };
+    for (const [i,path] of paths.entries()) {
+      const minute=i*60;
+      stop=path;
+      calls=[];
+      lab.put('probe:watch',{active:true,consecutive:2,recheck:['a']});
+      const first=await run(minute);
+      assert.deepEqual(calls,paths.slice(0,i+1));
+      assert.equal(first.active,true);
+      assert.equal(first.measured,path===paths[4]?1:0);
+      assert.equal(first.status,'unmeasured');
+      assert.equal(first.retryAt,Date.now()+30*m);
+      const sample=lab.get('probe:watch:log').entries.at(-1);
+      assert.equal(sample.http429.responses,i+1);
+      assert.equal(Object.values(sample.http429.stages)[0].hits,1);
+      calls=[];
+      const held=await run(minute+20);
+      assert.deepEqual(calls,[]);
+      assert.equal(held.active,true);
+      assert.deepEqual(held.recheck,['a']);
+      assert.equal(held.runIndex,first.runIndex);
+      assert.equal(lab.get('probe:watch:log').entries.at(-1).cooling,true);
+    }
+    stop=null;
+    const pass=await run(280);
+    assert.equal(pass.measured,2);
+    assert.equal(pass.active,false);
+    assert.equal(pass.retryAt,0);
+    assert.deepEqual(lab.messages,[]);
+  });
+});
