@@ -33,3 +33,32 @@ test('missing credentials fail rather than skip', async () => {
 test('HTTP 403 fails without exposing Telegram response', async () => {
   await assert.rejects(validateCredentials({ env, log, query, request: async () => new Response('fake-secret', { status: 403 }) }), /Telegram getMe: HTTP 403/);
 });
+
+test('single delivery checks the destination and sends exactly once, including on ambiguous responses', async () => {
+  for (const outcome of ['accepted', 'wrong-chat', 'redirect', 'timeout', 'missing-id']) {
+    const calls = [];
+    const run = validateCredentials({
+      env: { ...env, SINGLE_DELIVERY: 'true' }, query, log,
+      request: async (url, init) => {
+        const method = url.split('/').pop();
+        calls.push(method);
+        assert.equal(init.redirect, 'manual');
+        if (method === 'getMe') return Response.json({ ok: true, result: { is_bot: true } });
+        if (method === 'getChat') return Response.json({ ok: true, result: { id: -123, type: 'supergroup' } });
+        const body = JSON.parse(init.body);
+        assert.equal(body.chat_id, '-123');
+        assert.match(body.text, /通知測試/);
+        assert.equal(body.disable_notification, false);
+        if (outcome === 'timeout') throw new Error(url);
+        if (outcome === 'redirect') return new Response(null, {status: 307});
+        return Response.json({ok:true, result:{
+          message_id: outcome === 'missing-id' ? undefined : 15,
+          chat: {id: outcome === 'wrong-chat' ? -456 : -123},
+        }});
+      },
+    });
+    if (outcome === 'accepted') await run;
+    else await assert.rejects(run, /unconfirmed/i);
+    assert.deepEqual(calls, ['getMe', 'getChat', 'sendMessage']);
+  }
+});
