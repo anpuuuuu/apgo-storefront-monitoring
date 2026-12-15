@@ -70,7 +70,8 @@ async function probe(fault) {
   });
   const product = { handle: 'canary', variants: [{ id: 1, available: true }] };
   const p = await probeProduct(client, product, cfg.investigator.address, { sleep });
-  assert.equal(requests.at(-1), 'POST /cart/clear.js');
+  if (fault === 'limit') assert.deepEqual(requests, ['POST /cart/add.js']);
+  else assert.equal(requests.at(-1), 'POST /cart/clear.js');
   return { ...judgeProbe(p), waits, requests: requests.length };
 }
 
