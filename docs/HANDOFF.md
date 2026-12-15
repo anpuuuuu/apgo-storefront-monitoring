@@ -1,8 +1,10 @@
 # APGO Central Monitoring Handoff
 
+> For the current production setup, see the [December monitoring sign-off](MONITORING-PLAN.md), [Shopify Flow setup](shopify-flow/README.md) and [notification handoff](PHASE4-PREVIEW.md#phase-5-部署與交接). The September notes below describe the original migration.
+
 Updated: 2026-09-09 (MYT)
 
-**Latest objective:** full central Live ownership and manual/post-retirement acceptance are verified. Live Daily passed 15/15; automatic retirement Post-deploy passed 13/13 on the exact retired Theme commit, with no retries/failures/missing results and no Daily-heartbeat overwrite. Unrestricted GA4 diagnostic, Validate, Primary, Confirm, Realtime, self-health, protected-main Worker deployment and NEXT-only self-test all passed. Old WIF/provider access and all Theme repository Actions Secrets are retired. The old Cloudflare token is positively identified, but provider-side revocation remains deferred because absence of dormant/shared copies cannot be proven from audit history. Actual post-cutover scheduled execution remains separately pending; first Daily is due September 4 at 09:37 MYT. See [FINAL-CUTOVER.md](FINAL-CUTOVER.md) for evidence and safe credential/rollback gates.
+**September objective** full central Live ownership and manual/post-retirement acceptance are verified. Live Daily passed 15/15; automatic retirement Post-deploy passed 13/13 on the exact retired Theme commit, with no retries/failures/missing results and no Daily-heartbeat overwrite. Unrestricted GA4 diagnostic, Validate, Primary, Confirm, Realtime, self-health, protected-main Worker deployment and NEXT-only self-test all passed. Old WIF/provider access and all Theme repository Actions Secrets are retired. The old Cloudflare token is positively identified, but provider-side revocation remains deferred because absence of dormant/shared copies cannot be proven from audit history. Actual post-cutover scheduled execution remains separately pending; first Daily is due September 4 at 09:37 MYT. See [FINAL-CUTOVER.md](FINAL-CUTOVER.md) for evidence and safe credential/rollback gates.
 
 ## Current state
 
