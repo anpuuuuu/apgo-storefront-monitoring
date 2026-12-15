@@ -1,4 +1,5 @@
 import { pathToFileURL } from 'node:url';
+import { postMessage } from '../workers/error-monitor/notification-delivery.mjs';
 import { d1, site } from './monitor-lib.mjs';
 
 // A manual rollout probe, not a website incident. Never log Telegram response bodies.
@@ -16,7 +17,7 @@ export async function validateCredentials({ env = process.env, request = fetch, 
     let response;
     try {
       response = await request(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, {
-        method: 'POST', headers: { 'content-type': 'application/json' },
+        method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body), signal: AbortSignal.timeout(15000),
       });
     } catch { throw new Error(`Telegram ${method}: request failed`); }
@@ -32,6 +33,18 @@ export async function validateCredentials({ env = process.env, request = fetch, 
     throw new Error('Telegram destination is not the configured monitoring group');
   }
   log('Telegram bot and configured group verified.');
+  if (env.SINGLE_DELIVERY === 'true') {
+    // Use the same sender as the live Worker. Never retry an ambiguous result.
+    const job = {
+      text: '[APGO MY] Telegram 通知測試\n這是一次發送測試，無需處理。網站及訂單狀態請以正式監控為準。',
+      silent: false,
+    };
+    const receipt = await postMessage(env, job, request);
+    if (receipt.status !== 'sent') throw new Error('Single Telegram test unconfirmed: ' + receipt.status);
+    if (String(receipt.chatId) !== env.TELEGRAM_CHAT_ID) throw new Error('Unconfirmed Telegram destination');
+    log('Telegram confirmed one labelled Phase 5 test to the configured group.');
+    return;
+  }
   for (const phase of ['Failure notification delivery', 'Recovery notification delivery']) {
     const message = await api('sendMessage', {
       chat_id: env.TELEGRAM_CHAT_ID,
