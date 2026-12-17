@@ -76,26 +76,26 @@ export async function fetchWorkflowRuns({ repo, workflowFile, token, fetchImpl =
 /* The workflows, named the way the owner would. A failing workflow is the
    monitor's own problem, so none of these is ever red. */
 export const WORKFLOW_NAMES = {
-  'monitor-alerts.yml': '业务指标',
-  'monitor-self-health.yml': '监控自检',
-  'site-health-v2.yml': '购物流程测试',
-  'site-health.yml': '旧版网站检查',
-  'deploy-worker.yml': '监控部署',
-  'storefront-watch.yml': '结账探测',
+  'monitor-alerts.yml': '業務指標',
+  'monitor-self-health.yml': '監控自檢',
+  'site-health-v2.yml': '購物流程測試',
+  'site-health.yml': '舊版網站檢查',
+  'deploy-worker.yml': '監控部署',
+  'storefront-watch.yml': '結帳探測',
 };
 
 export function workflowFailureAlert({ workflowFile = '', workflow = '', job = '', commit = '', detail = '', consecutive = null, site = '', runUrl = '', nowMs = Date.now() }) {
-  const name = WORKFLOW_NAMES[workflowFile] || workflow || '某个监控程序';
+  const name = WORKFLOW_NAMES[workflowFile] || workflow || '某個監控程序';
   const deploy = workflowFile === 'deploy-worker.yml';
   return buildAlert({
     level: 'watch',
-    title: deploy ? '监控程序部署失败' : `「${name}」监控连续出错`,
+    title: deploy ? '監控程序部署失敗' : `「${name}」監控連續出錯`,
     site,
-    store: '店铺不受影响',
+    store: '網站影響尚未確認',
     lines: [
       deploy
-        ? '刚才更新监控程序没有成功，线上还是旧版本在跑。'
-        : `这个监控程序${consecutive ? `连续 ${consecutive} 次` : ''}运行失败，这段时间它看不到店铺的这部分情况。网站和购物车仍有第 1 层看着。`,
+        ? '剛才更新監控程序沒有成功，線上還是舊版本在跑。'
+        : `這個監控程序${consecutive ? `連續 ${consecutive} 次` : ''}運行失敗，這段時間它看不到店鋪的這部分情況。請查看最近一次成功紀錄。`,
     ],
     atMs: nowMs,
     details: [

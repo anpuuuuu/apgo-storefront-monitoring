@@ -1,3 +1,4 @@
+import { deliveryHealth } from '../delivery-health.mjs';
 import { HEARTBEAT_LIMITS, ORDER_LIMITS, SHOPIFY_ABANDONED_LIMITS, SITES, siteById, siteKey } from './config.mjs';
 import { listHeartbeats, writeHeartbeat } from './db.mjs';
 import { corsHeaders, digestBrowserErrors, receiveError } from './errors.mjs';
@@ -58,7 +59,9 @@ async function health(env) {
     return Boolean(layer1 && !layer1.stale && layer1.status === 'ok');
   });
   const classification = classifyHealth(sites);
-  return json({ ok, ...classification, service: 'apgo-monitoring', now: new Date(now).toISOString(), sites, heartbeats: statuses }, ok ? 200 : 503);
+  const delivery = env.PHASE5_DELIVERY === 'ready'
+    ? await deliveryHealth(env.DB,now).catch(()=>({enabled:true,ok:false,issues:['通知狀態讀取失敗']})) : undefined;
+  return json({ ok, delivery, ...classification, service: 'apgo-monitoring', now: new Date(now).toISOString(), sites, heartbeats: statuses }, ok ? 200 : 503);
 }
 
 async function heartbeat(request, env) {
@@ -109,7 +112,8 @@ export default {
         // Observations have independent storage and cannot change a live verdict.
         try { await observeCheckout(env); }
         catch { console.error(JSON.stringify({ event: 'shopify_internal_review_failed' })); }
-        await digestBrowserErrors(env);
+        try { await digestBrowserErrors(checks); }
+        catch { console.error('browser_digest_failed'); }
       }
       // Order heartbeat every 10 minutes for sites that push order events.
       // Its own try/catch: a bad state row must not stop Layer 1 samples or

@@ -82,12 +82,12 @@ test('the daily summary separates session and event rates, and flags stale Shopi
   assert.match(fresh.text, /Shopify .*16:00.*18:00.*20.*8.*40%/);
   assert.match(fresh.text, /GA4 .*25%/);
   const stale = eveningSummaryAlert({ ...options, nowMs: now + H });
-  assert.match(stale.text, /Shopify 结账数据已延迟/);
-  assert.doesNotMatch(stale.text, /都在正常运行/);
+  assert.match(stale.text, /Shopify 結帳資料已延遲/);
+  assert.doesNotMatch(stale.text, /都在正常運行/);
   assert.equal(stale.silent, true);
   const quiet = eveningSummaryAlert({ ...options, shopify: run(null, now, 2, 0), nowMs: now });
-  assert.doesNotMatch(quiet.text, /店铺正常/);
-  assert.match(quiet.text, /暂无法判断/);
+  assert.doesNotMatch(quiet.text, /店鋪正常/);
+  assert.match(quiet.text, /暫無法判斷/);
 });
 
 function fixture(t) {
@@ -107,7 +107,7 @@ function fixture(t) {
   const put = (key, data) => db.prepare("INSERT OR REPLACE INTO state VALUES (?, ?, 'now')").run(key, JSON.stringify(data));
   const read = () => JSON.parse(db.prepare("SELECT value FROM state WHERE key = 'apgo-my:shopify:checkout-completion'").get().value);
   const send = [];
-  t.mock.method(globalThis, 'fetch', async (_, opts) => { send.push(JSON.parse(opts.body)); return new Response('ok'); });
+  t.mock.method(globalThis, 'fetch', async (_, opts) => { send.push(JSON.parse(opts.body)); return Response.json({ok:true,result:{message_id:send.length}}); });
   put('apgo-my:shopify:checkout-history', history);
   const record = async (t, starts, completed) => {
     put(CHECKOUT_PREFIX + iso(t), capture(t, starts, completed));
@@ -139,7 +139,7 @@ test('live scheduler processes each delivery once, opens once and records recove
   await record(now + H, 10, 1);
   assert.equal(read().active, true);
   assert.equal(send.length, 1);
-  assert.match(send[0].text, /结账完成率连续偏低/);
+  assert.match(send[0].text, /結帳完成率連續偏低/);
   assert.equal((await runShopifyMonitor(env, now + H + 10_000)).status, 'unchanged');
   await runShopifyMonitor(env, now + 2 * H);
   assert.equal(read().active, true);

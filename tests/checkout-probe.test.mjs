@@ -192,7 +192,7 @@ test('a 429 is the probe being throttled, never a broken store', async () => {
   const hotClient = createStorefrontClient({ baseUrl: 'https://apgo.my', fetchImpl: hot.fetchImpl, sleep: async () => {} });
   const throttled = await probeProduct(hotClient, catalog[0], ADDRESS, { sleep: async () => {} });
   assert.equal(throttled.rateLimited, true);
-  assert.equal(throttled.add.error, 'Shopify 限流（HTTP 429），这次没测到');
+  assert.equal(throttled.add.error, 'Shopify 限流（HTTP 429），這次沒測到');
   assert.equal(throttled.cart, null);
 
   // 2026-09-15 14:04 UTC: the first snapshot from a GitHub runner was throttled
@@ -200,17 +200,17 @@ test('a 429 is the probe being throttled, never a broken store', async () => {
   const entry = { handle: promo.handle, title: promo.title, count: 5, probe: throttled, hadSnapshot: true, changes: [] };
   const only = verdict([entry]);
   assert.match(only, /被 Shopify 限流/);
-  assert.match(only, /不代表店铺有问题/);
-  assert.doesNotMatch(only, /加购本身失败/);
+  assert.match(only, /不代表店鋪有問題/);
+  assert.doesNotMatch(only, /加購本身失敗/);
 
   const ok = { rateLimited: false, add: { status: 200, error: null }, cart: { itemCount: 1, totalPrice: 3900, currency: 'MYR' }, ratesStatus: 200, rates: [{ name: 'West Malaysia', price: 2.9, currency: 'MYR' }] };
   const mixed = verdict([entry, { handle: 'other', title: 'Other', count: 2, probe: ok, hadSnapshot: true, changes: [] }]);
-  assert.match(mixed, /没发现异常/, 'the product that did get through still decides the verdict');
-  assert.match(mixed, /被限流没测到/);
+  assert.match(mixed, /沒發現異常/, 'the product that did get through still decides the verdict');
+  assert.match(mixed, /被限流沒測到/);
 
   const text = renderInvestigation({ ruleLabel: 'x', address: ADDRESS, results: [entry], unmatched: [], snapshotTakenAt: '2026-09-15T04:25:00.000Z' });
-  assert.ok(text.includes('🚫 被 Shopify 限流（429），这个商品没测到；限流的是监控自己，不是店铺'));
-  assert.ok(!text.includes('❌ 加购失败'));
+  assert.ok(text.includes('🚫 被 Shopify 限流（429），這個商品沒測到。限流的是監控自己，不是店鋪'));
+  assert.ok(!text.includes('❌ 加購失敗'));
 
   // A throttled run on either side makes cart and shipping incomparable.
   const before = snapshotEntry({ ...promo, updatedAt: promo.updated_at, variants: [{ id: 1, price: 39, available: true }] }, ok);
@@ -231,15 +231,15 @@ test('snapshot entries diff into the changes a human would look for first', () =
   // 2026-09-15 pattern: free shipping switched off, product edited.
   const freeGone = snapshotEntry({ ...product, updatedAt: '2026-09-15T00:30:00+08:00' }, { ...good, rates: [{ name: 'West Malaysia', price: 2.9, currency: 'MYR' }, { name: 'Express', price: 8, currency: 'MYR' }] });
   const changes = diffProbe(before, freeGone);
-  assert.ok(changes.some((line) => line.includes('被修改过')), changes.join('|'));
-  assert.ok(changes.some((line) => line === '免运费选项消失了'), changes.join('|'));
-  assert.ok(changes.some((line) => line.startsWith('运费变价：West Malaysia 0.00 → 2.90')), changes.join('|'));
+  assert.ok(changes.some((line) => line.includes('被修改過')), changes.join('|'));
+  assert.ok(changes.some((line) => line === '免運費選項消失了'), changes.join('|'));
+  assert.ok(changes.some((line) => line.startsWith('運費變價：West Malaysia 0.00 → 2.90')), changes.join('|'));
 
   const ratesBroken = snapshotEntry(product, { ...good, rates: null, ratesStatus: 500, ratesError: 'HTTP 500' });
-  assert.deepEqual(diffProbe(before, ratesBroken), ['运费查询从正常变成失败：HTTP 500']);
-  assert.deepEqual(diffProbe(before, snapshotEntry(product, { ...good, cart: { itemCount: 9, totalPrice: 23400, currency: 'MYR' } })), ['加 1 件后购物车 10 件 → 9 件（自动加入的东西变了）']);
-  assert.deepEqual(diffProbe(before, snapshotEntry({ ...product, variants: [{ id: 1, price: 45, available: false }] }, good)), ['价格 39 → 45', '商品从可购买变成不可购买']);
-  assert.deepEqual(diffProbe(before, snapshotEntry(product, { ...good, rates: [{ name: 'West Malaysia', price: 0, currency: 'MYR' }] })), ['运费选项消失：Express MYR 8.00']);
+  assert.deepEqual(diffProbe(before, ratesBroken), ['運費查詢從正常變成失敗：HTTP 500']);
+  assert.deepEqual(diffProbe(before, snapshotEntry(product, { ...good, cart: { itemCount: 9, totalPrice: 23400, currency: 'MYR' } })), ['加 1 件後購物車 10 件 → 9 件（自動加入的東西變了）']);
+  assert.deepEqual(diffProbe(before, snapshotEntry({ ...product, variants: [{ id: 1, price: 45, available: false }] }, good)), ['價格 39 → 45', '商品從可購買變成不可購買']);
+  assert.deepEqual(diffProbe(before, snapshotEntry(product, { ...good, rates: [{ name: 'West Malaysia', price: 0, currency: 'MYR' }] })), ['運費選項消失：Express MYR 8.00']);
 
   const snapshot = buildSnapshot({ takenAt: '2026-09-15T04:25:00.000Z', address: ADDRESS, products: [product], probes: [{ handle: promo.handle, ...good }] });
   assert.equal(snapshot.address.province, 'Johor');
@@ -249,48 +249,48 @@ test('snapshot entries diff into the changes a human would look for first', () =
 test('verdict and the 🔎 message lead with the most likely cause and never claim a fix', () => {
   const ok = { rateLimited: false, add: { status: 200, error: null }, cart: { itemCount: 10, totalPrice: 23400, currency: 'MYR' }, ratesStatus: 200, rates: [{ name: 'West Malaysia Shipping 3-5 Days', price: 2.9, currency: 'MYR' }] };
   const base = { handle: promo.handle, title: promo.title, count: 7, probe: ok, hadSnapshot: true, changes: [] };
-  assert.match(verdict([]), /没能锁定商品/);
-  assert.match(verdict([base]), /没发现异常/);
-  assert.match(verdict([{ ...base, changes: ['免运费选项消失了'] }]), /免运费方案被关掉/);
-  assert.match(verdict([{ ...base, changes: ['商品在快照之后被修改过（…）'] }]), /被后台修改过/);
-  assert.match(verdict([{ ...base, probe: { ...ok, rates: [] } }]), /拿不到运费方案/);
+  assert.match(verdict([]), /沒能鎖定商品/);
+  assert.match(verdict([base]), /沒發現異常/);
+  assert.match(verdict([{ ...base, changes: ['免運費選項消失了'] }]), /免運費方案被關掉/);
+  assert.match(verdict([{ ...base, changes: ['商品在快照之後被修改過（…）'] }]), /被後台修改過/);
+  assert.match(verdict([{ ...base, probe: { ...ok, rates: [] } }]), /拿不到運費方案/);
   assert.match(verdict([{ ...base, probe: { ...ok, rates: null, ratesError: 'HTTP 500' } }]), /HTTP 500/);
-  assert.match(verdict([{ ...base, probe: { ...ok, add: { status: 422, error: 'sold out' }, cart: null } }]), /加购本身失败/);
+  assert.match(verdict([{ ...base, probe: { ...ok, add: { status: 422, error: 'sold out' }, cart: null } }]), /加購本身失敗/);
 
   const text = renderInvestigation({
-    ruleLabel: '加购后没有结账',
+    ruleLabel: '加購後沒有結帳',
     address: ADDRESS,
-    results: [{ ...base, changes: ['免运费选项消失了'] }, { ...base, handle: 'other', title: 'Other', count: 2, hadSnapshot: false }],
+    results: [{ ...base, changes: ['免運費選項消失了'] }, { ...base, handle: 'other', title: 'Other', count: 2, hadSnapshot: false }],
     unmatched: ['Cart – APGO Malaysia'],
     snapshotTakenAt: '2026-09-15T04:25:00.000Z',
   });
-  assert.ok(text.startsWith('🔎 排查结果：加购后没有结账\n'));
+  assert.ok(text.startsWith('🔎 排查結果：加購後沒有結帳\n'));
   // The conclusion comes before any product detail: it used to be the last
   // line, so the owner had to read everything before learning what it meant.
   const lines = text.split('\n');
-  assert.ok(lines[2].startsWith('结论：最可能：免运费方案被关掉'), lines[2]);
-  assert.ok(lines.findIndex((line) => line.startsWith('结论：')) < lines.findIndex((line) => line.startsWith('1. ')));
-  assert.ok(text.includes('邮编 86900，不进结账'));
-  assert.ok(text.includes(`1. ${promo.title}  /products/${promo.handle}（加购 7）`));
-  assert.ok(text.includes('加 1 件 → 购物车 10 件 RM 234.00（自动加入 +9）'));
-  assert.ok(text.includes('运费：West Malaysia Shipping 3-5 Days MYR 2.90'));
-  assert.ok(text.includes('⚠ 免运费选项消失了'));
-  assert.ok(text.includes('（快照 2026-09-15T04:25 没有这个商品）'));
-  assert.ok(text.includes('对不上商品的页面：Cart – APGO Malaysia'));
-  assert.ok(text.includes('结论：最可能：免运费方案被关掉'));
-  assert.ok(text.includes('修复由人来做；这条只是线索。'));
+  assert.ok(lines[2].startsWith('結論：最可能：免運費方案被關掉'), lines[2]);
+  assert.ok(lines.findIndex((line) => line.startsWith('結論：')) < lines.findIndex((line) => line.startsWith('1. ')));
+  assert.ok(text.includes('郵編 86900，不進結帳'));
+  assert.ok(text.includes(`1. ${promo.title}  /products/${promo.handle}（加購 7）`));
+  assert.ok(text.includes('加 1 件 → 購物車 10 件 RM 234.00（自動加入 +9）'));
+  assert.ok(text.includes('運費：West Malaysia Shipping 3-5 Days MYR 2.90'));
+  assert.ok(text.includes('⚠ 免運費選項消失了'));
+  assert.ok(text.includes('（快照 2026-09-15T04:25 沒有這個商品）'));
+  assert.ok(text.includes('對不上商品的頁面：Cart – APGO Malaysia'));
+  assert.ok(text.includes('結論：最可能：免運費方案被關掉'));
+  assert.ok(text.includes('修復由人來做。這條只是線索。'));
   // A probe that found a missing shipping option says the store may be at fault.
-  assert.match(text, /店铺可能有问题｜接着上一条看/);
-  assert.ok(!/checkout|结账页已/.test(text.replace('不进结账', '').replace('结账页本身', '')));
+  assert.match(text, /店鋪可能有問題｜補充資料/);
+  assert.ok(!/checkout|結帳頁已/.test(text.replace('不進結帳', '').replace('結帳頁本身', '')));
 
   // Wade asked for the 🔎 even when it finds nothing, so an empty run must still say what to do next.
   const empty = renderInvestigation({ ruleLabel: 'x', address: ADDRESS, results: [], unmatched: ['Home'], snapshotTakenAt: null });
-  assert.ok(empty.includes('GA4 的页面标题对不上任何商品：Home'));
-  assert.ok(empty.includes('结论：没能锁定商品'));
-  assert.ok(empty.includes('修复由人来做；这条只是线索。'));
+  assert.ok(empty.includes('GA4 的頁面標題對不上任何商品：Home'));
+  assert.ok(empty.includes('結論：沒能鎖定商品'));
+  assert.ok(empty.includes('修復由人來做。這條只是線索。'));
   // Nothing measured is "cannot see", never "the store is fine".
-  assert.match(empty, /店铺状况暂时看不到/);
-  assert.ok(renderInvestigation({ ruleLabel: 'x', address: ADDRESS, results: [], unmatched: [], snapshotTakenAt: null }).includes('GA4 最近 30 分钟没有回报任何加购页面'));
+  assert.match(empty, /店鋪狀況暫時看不到/);
+  assert.ok(renderInvestigation({ ruleLabel: 'x', address: ADDRESS, results: [], unmatched: [], snapshotTakenAt: null }).includes('GA4 最近 30 分鐘沒有回報任何加購頁面'));
 });
 
 test('snapshotHandles takes the advertised landing products first, then the fixtures, without duplicates', () => {

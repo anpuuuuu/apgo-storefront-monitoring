@@ -7,15 +7,15 @@ import { STORE, buildAlert } from '../alert-format.mjs';
 /* A real shopper's browser got a server error back from Shopify's cart.
    That is the one Layer 3 signal that can mean people cannot buy right now. */
 export function criticalCartAlert(detail, nowMs = Date.now()) {
-  const page = detail.page_url || '某个页面';
+  const page = detail.page_url || '某個頁面';
   return buildAlert({
     level: 'act',
-    title: '顾客加购物车时出错',
+    title: '顧客加購物車時出錯',
     site: detail.siteLabel,
     store: STORE.maybe,
     lines: [
-      `真实顾客在 ${page} 操作购物车时，Shopify 返回了服务器错误（HTTP ${detail.status}）。如果一直这样，顾客会加不了购物车。`,
-      '请用手机打开这个页面，试一次加入购物车。',
+      `真實顧客在 ${page} 操作購物車時，Shopify 返回了伺服器錯誤（HTTP ${detail.status}）。如果一直這樣，顧客會加不了購物車。`,
+      '請用手機打開這個頁面，試一次加入購物車。',
     ],
     atMs: nowMs,
     details: [`${detail.action || detail.stage}: ${detail.message}`, `Signature: ${detail.signature}`],
@@ -419,17 +419,23 @@ export async function digestBrowserErrors(env) {
 
   if (!pending.length) return { alerted: 0, eligible: 0 };
 
-  const selected = pending.slice(0, LIMITS.errorDigestMaxItems);
-  const digest = browserDigestAlert(selected, pending.length);
-  await sendTelegram(env, digest.text, { silent: digest.silent });
-  await logAlert(env.DB, 'multi-site:layer3', 'browser-digest', {
-    signatures: selected.map((row) => row.signature),
-    omitted: Math.max(0, pending.length - selected.length),
-    rows: selected,
-  });
-
+  // Phase 5 aggregates ordinary evidence into the evening report. Critical
+  // cart HTTP 5xx bypass this query and retain their immediate alarm.
+  const deferred = pending.filter(row => Boolean(env.PHASE5_OWNER) && row.site_id === 'apgo-my');
+  const immediate = pending.filter(row => !deferred.includes(row));
+  const selected = immediate.slice(0, LIMITS.errorDigestMaxItems);
+  if (selected.length) {
+    const digest = browserDigestAlert(selected, immediate.length);
+    await sendTelegram(env, digest.text, { silent: digest.silent });
+    await logAlert(env.DB, 'multi-site:layer3', 'browser-digest', {
+      signatures:selected.map(r=>r.signature), omitted:immediate.length-selected.length, rows:selected,
+    });
+  }
   const alertedAt = Date.now();
-  await env.DB.batch(selected.flatMap((row) => [
+  if (deferred.length) await logAlert(env.DB,'apgo-my:layer3','browser-summary',{
+    rows:deferred.map(({signature,kind,category})=>({signature,kind,category})),
+  });
+  await env.DB.batch([...selected,...deferred].flatMap((row) => [
     env.DB.prepare(
       `INSERT INTO state (key, value, updated_at)
        VALUES (?1, ?2, datetime('now'))
@@ -442,7 +448,7 @@ export async function digestBrowserErrors(env) {
     ).bind(row.signature, row.message),
   ]));
 
-  return { alerted: selected.length, eligible: pending.length };
+  return { alerted: selected.length, eligible: pending.length, deferred:deferred.length };
 }
 
 /* The digest leads with what the owner needs — roughly how many shoppers,
@@ -461,14 +467,14 @@ export function browserDigestAlert(rows, eligibleCount = rows.length, nowMs = Da
   const touchesCart = rows.some((row) => row.kind === 'cart');
   return buildAlert({
     level: 'watch',
-    title: `顾客浏览器里出现错误（${eligibleCount} 种）`,
+    title: `顧客瀏覽器裡出現錯誤（${eligibleCount} 種）`,
     site: labels.join('、'),
-    store: touchesCart ? STORE.maybe : '店铺多半正常',
+    store: touchesCart ? STORE.maybe : '店鋪多半正常',
     lines: [
-      `过去 10 分钟约 ${shoppers} 位顾客的浏览器报错${topPages.length ? `，主要在 ${topPages.join('、')}` : ''}。`,
+      `過去 10 分鐘約 ${shoppers} 位顧客的瀏覽器報錯${topPages.length ? `，主要在 ${topPages.join('、')}` : ''}。`,
       touchesCart
-        ? '其中有购物车相关的错误，请用手机打开上面的页面试一次加购。'
-        : '多数是浏览器、广告追踪或第三方插件的问题，不一定影响购买；同一个错误连续几天出现，再一起处理。',
+        ? '其中有購物車相關的錯誤，請用手機打開上面的頁面試一次加購。'
+        : '多數是瀏覽器、廣告追蹤或第三方插件的問題，不一定影響購買。同一個錯誤連續幾天出現，再一起處理。',
     ],
     atMs: nowMs,
     details: browserDigestDetails(rows, eligibleCount),

@@ -174,16 +174,16 @@ export function retiredLandingAlert(items, label = 'APGO', nowMs = Date.now()) {
   };
   return buildAlert({
     level: 'watch',
-    title: '已下架的网址还在吃广告流量',
+    title: '已下架的網址仍有付費流量',
     site: label,
-    store: '广告钱可能在白花',
+    store: '廣告落地頁需核對',
     lines: [
-      '这些网址已经登记为下架，但最近还有付费流量进来，顾客点进去可能看到错误页或已结束的活动：',
-      ...shown.map((item) => `· ${item.landingPath}：${day(item.latestDate)} 有 ${item.sessions} 次访问、${item.addToCarts} 次加购、${item.checkouts} 次进结账`),
-      '请把指向它的广告改到还在的页面，或在 Shopify 后台「在线商店 → 导航 → URL 重定向」把旧网址转到新商品。如果它其实又上架了，告诉我把它从下架名单拿掉。',
+      '這些網址已經登記為下架，但最近還有付費流量進來，顧客點進去可能看到錯誤頁或已結束的活動：',
+      ...shown.map((item) => `· ${item.landingPath}：${day(item.latestDate)} 有 ${item.sessions} 次訪問、${item.addToCarts} 次加購、${item.checkouts} 次進結帳`),
+      '請核對廣告目的地，停用舊連結或更新為在售商品。',
     ],
     atMs: nowMs,
-    details: ['该网址不会加入浏览器故障批次（下架登记）', ...shown.map((item) => `${item.landingPath} sessions=${item.sessions} atc=${item.addToCarts} checkouts=${item.checkouts}`)],
+    details: ['該網址不會加入瀏覽器故障批次（下架登記）', ...shown.map((item) => `${item.landingPath} sessions=${item.sessions} atc=${item.addToCarts} checkouts=${item.checkouts}`)],
   });
 }
 

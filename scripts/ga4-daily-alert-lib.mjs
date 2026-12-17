@@ -70,12 +70,12 @@ export function dailyIssues(current, baseline, settings) {
    These say what was found the way the owner would: which part of the store,
    and which step of buying, in words rather than metric names. */
 const ISSUE_WORDS = {
-  view_to_atc: '看商品后加入购物车的比例',
-  atc_to_checkout: '加入购物车后进结账的比例',
-  checkout_to_purchase: '进结账后付款成功的比例',
-  revenue: '营业额',
+  view_to_atc: '看商品後加入購物車的比例',
+  atc_to_checkout: '加入購物車後進結帳的比例',
+  checkout_to_purchase: '進結帳後付款成功的比例',
+  revenue: '營業額',
 };
-const DEVICE_WORDS = { mobile: '手机', desktop: '电脑', tablet: '平板' };
+const DEVICE_WORDS = { mobile: '手機', desktop: '電腦', tablet: '平板' };
 
 export function segmentWords(label) {
   const text = String(label || '');
@@ -84,7 +84,7 @@ export function segmentWords(label) {
   const value = rest.join(':');
   if (dimension === 'device' || dimension === 'deviceCategory') return DEVICE_WORDS[value] || value;
   if (dimension === 'product' || dimension === 'itemName') return `商品「${value}」`;
-  if (dimension === 'country') return `${value} 的顾客`;
+  if (dimension === 'country') return `${value} 的顧客`;
   return value || text;
 }
 
@@ -99,16 +99,16 @@ export function dailyFunnelAlert({ site = '', targetDate, armed = [], nowMs = Da
   const onlyPayment = issues.length === 1 && issues[0] === 'checkout_to_purchase';
   const shown = armed.slice(0, 8);
   return buildAlert({
-    level: 'act',
-    title: onlyPayment ? '昨天付款成功的比例明显偏低' : '昨天的购买流程有一步明显变差',
+    level: 'watch',
+    title: onlyPayment ? '昨日 GA4 結帳轉換偏低' : '昨天的購買流程有一步明顯變差',
     site,
-    store: '店铺可能有问题',
+    store: '店鋪可能有問題',
     lines: [
-      `${dayWords(targetDate)} 一整天，下面这些地方比平时同一天差很多（上午和下午两次检查都确认）：`,
+      `${dayWords(targetDate)} 一整天，下面這些地方比平時同一天差很多（上午和下午兩次檢查都確認）：`,
       ...shown.map((item) => `· ${segmentWords(item.label)}：${(item.issues || []).map((issue) => ISSUE_WORDS[issue] || issue).join('、')}偏低`),
       onlyPayment
-        ? '请看 Shopify 后台的弃单（abandoned checkouts），检查付款方式和结账设置；必要时用手机实际走一遍结账。'
-        : '请用手机实际走一遍「看商品 → 加入购物车 → 结账」，看哪一步不顺。',
+        ? '請看 Shopify 後台的棄單（abandoned checkouts），檢查付款方式和結帳設定。必要時用手機實際走一遍結帳。'
+        : '請用手機實際走一遍「看商品 → 加入購物車 → 結帳」，看哪一步不順。',
     ],
     atMs: nowMs,
     details: shown.map((item) => `${item.label}: ${(item.issues || []).join(', ')}`),
@@ -117,16 +117,16 @@ export function dailyFunnelAlert({ site = '', targetDate, armed = [], nowMs = Da
 }
 
 const QUALITY_WORDS = {
-  PURCHASE_REVENUE_MISSING: 'GA4 记到了交易，但营业额是 0。购买事件少了金额，广告会算错成交价值。',
-  REALTIME_COVERAGE_LOW: '监控那天有好几个时段没跑到，覆盖不完整，那天的判断可能漏看。',
+  PURCHASE_REVENUE_MISSING: 'GA4 記到了交易，但營業額是 0。購買事件少了金額，廣告會算錯成交價值。',
+  REALTIME_COVERAGE_LOW: '監控那天有好幾個時段沒跑到，覆蓋不完整，那天的判斷可能漏看。',
 };
 
 export function dailyQualityAlert({ site = '', targetDate, issues = [], nowMs = Date.now(), runUrl = '' }) {
   return buildAlert({
     level: 'watch',
-    title: `${dayWords(targetDate)} 的 GA4 数据不完整`,
+    title: `${dayWords(targetDate)} 的 GA4 資料不完整`,
     site,
-    store: '店铺多半正常',
+    store: '店鋪多半正常',
     lines: issues.map((item) => QUALITY_WORDS[item.code] || item.message),
     atMs: nowMs,
     details: issues.map((item) => `${item.code}: ${item.message}`),

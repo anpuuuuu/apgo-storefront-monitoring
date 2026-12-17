@@ -28,15 +28,15 @@ export function checkoutAlert(state, now) {
   const uncertain = state.evidence === 'unverified_zero';
   return buildAlert({
     level: uncertain ? 'watch' : 'act', site: siteById(SITE).alertLabel || 'APGO MY', store: STORE.maybe, atMs: now,
-    title: uncertain ? '结账完成数和订单均为零，需核对数据是否延迟'
-      : zero ? '有人进入结账，暂未看到成交' : '结账完成率连续偏低',
+    title: uncertain ? '結帳完成數和訂單均為零，需核對資料是否延遲'
+      : zero ? '有人進入結帳，暫未看到成交' : '結帳完成率連續偏低',
     lines: [
-      (state.basis === 'human' ? 'Shopify 真人工作阶段 ' : 'Shopify 工作阶段 ') + localTime(state.end - 2 * HOUR) + ' 至 ' + localTime(state.end),
-      '进入结账 ' + state.starts + '，完成 ' + state.completed + '，完成率 ' + percent(state.rate)
-        + (state.baselineRate != null ? '。同期中位数 ' + percent(state.baselineRate) : '') + '。',
-      state.orders == null ? '同期订单推送资料不足。' : '同期收到订单 ' + state.orders + ' 笔。',
-      uncertain ? '缺少独立即时证据。请先核对 Shopify 后台订单和 Flow 送达时间。'
-        : '请检查结账页和付款渠道，再核对后台订单。报表可能补数，尚未确定原因。',
+      (state.basis === 'human' ? 'Shopify 真人工作階段 ' : 'Shopify 工作階段 ') + localTime(state.end - 2 * HOUR) + ' 至 ' + localTime(state.end),
+      '進入結帳 ' + state.starts + '，完成 ' + state.completed + '，完成率 ' + percent(state.rate)
+        + (state.baselineRate != null ? '。同期中位數 ' + percent(state.baselineRate) : '') + '。',
+      state.orders == null ? '同期訂單推送資料不足。' : '同期收到訂單 ' + state.orders + ' 筆。',
+      uncertain ? '缺少獨立即時證據。請先核對 Shopify 後台訂單和 Flow 送達時間。'
+        : '請檢查結帳頁和付款渠道，再核對後台訂單。報表可能補數，尚未確定原因。',
     ],
   });
 }

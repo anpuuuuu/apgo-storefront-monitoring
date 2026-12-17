@@ -108,9 +108,9 @@ test('nextRuleState remembers when the abnormal streak started', () => {
 });
 
 test('durationText and topScreensForEvent format the alert evidence', () => {
-  assert.equal(durationText(at(-95), T0), '1 小时 35 分钟');
-  assert.equal(durationText(at(-120), T0), '2 小时');
-  assert.equal(durationText(at(-7), T0), '7 分钟');
+  assert.equal(durationText(at(-95), T0), '1 小時 35 分鐘');
+  assert.equal(durationText(at(-120), T0), '2 小時');
+  assert.equal(durationText(at(-7), T0), '7 分鐘');
   assert.equal(durationText(null, T0), '');
   const report = { rows: [
     { dimensionValues: [{ value: 'add_to_cart' }, { value: 'APGO Atomic Crystal Merdeka Set' }], metricValues: [{ value: '4' }] },
@@ -216,11 +216,11 @@ test('empty reports say whether GA4 is late or the tag is gone, from realtime', 
   const late = emptyWindowAlert({ ...common, realtimePageView: 205 });
   assert.match(late.text, /^⚪/);
   assert.equal(late.silent, true);
-  assert.match(late.text, /实时接口这半小时有 205 次浏览，所以埋点是好的/);
+  assert.match(late.text, /實時接口這半小時有 205 次瀏覽，所以埋點是好的/);
   assert.doesNotMatch(late.text, /明天/);
   const gone = emptyWindowAlert({ ...common, realtimePageView: 0 });
-  assert.match(gone.text, /^🟡 GA4 收不到网站的数据/);
-  assert.match(gone.text, /埋点拿掉了/);
+  assert.match(gone.text, /^🟡 GA4 收不到網站的資料/);
+  assert.match(gone.text, /埋點拿掉了/);
   const unknown = emptyWindowAlert({ ...common, realtimePageView: null });
   assert.match(unknown.text, /^⚪/);
   assert.match(unknown.text, /realtime_page_view=unknown/);
@@ -581,8 +581,8 @@ test('the line reports what the probe saw around the window, not what it sees no
     { at: WINDOW.endMs + 6 * 60_000, status: 'ok' },     // 09:06, just after
   ] };
   const line = watchVerdictLine(log, WINDOW, { nowMs: Date.parse('2026-09-24T10:51:00Z') });
-  assert.match(line, /覆盖该时段跑了 3 次/);
-  assert.match(line, /未测试付款/);
+  assert.match(line, /覆蓋該時段跑了 3 次/);
+  assert.match(line, /未測試付款/);
 });
 
 test('the padding is one probe interval, not an open door', () => {
@@ -592,16 +592,16 @@ test('the padding is one probe interval, not an open door', () => {
     { at: WINDOW.startMs - 60 * 60_000, status: 'broken' },
     { at: WINDOW.endMs + 60 * 60_000, status: 'broken' },
   ] };
-  assert.match(watchVerdictLine(far, WINDOW, { nowMs: WINDOW.endMs + 65 * 60_000 }), /该时段前后没有记录/);
+  assert.match(watchVerdictLine(far, WINDOW, { nowMs: WINDOW.endMs + 65 * 60_000 }), /該時段前後沒有記錄/);
 
   // And the boundary itself: exactly padMinutes out is in, a minute more is
   // out. What matters is that the run outside the range never gets counted as
   // covering the window — which of the two "not covering" wordings comes back
   // depends on its age and is not the point here.
   const edge = { entries: [{ at: WINDOW.startMs - 20 * 60_000, status: 'ok' }] };
-  assert.match(watchVerdictLine(edge, WINDOW, {}), /覆盖该时段/);
+  assert.match(watchVerdictLine(edge, WINDOW, {}), /覆蓋該時段/);
   const past = { entries: [{ at: WINDOW.startMs - 21 * 60_000, status: 'ok' }] };
-  assert.doesNotMatch(watchVerdictLine(past, WINDOW, { nowMs: WINDOW.endMs }), /覆盖该时段/);
+  assert.doesNotMatch(watchVerdictLine(past, WINDOW, { nowMs: WINDOW.endMs }), /覆蓋該時段/);
 });
 
 test('a probe that failed inside the window points the other way', () => {
@@ -609,7 +609,7 @@ test('a probe that failed inside the window points the other way', () => {
     { at: WINDOW.startMs + 60_000, status: 'broken' },
     { at: WINDOW.startMs + 600_000, status: 'ok' },
   ] };
-  assert.match(watchVerdictLine(log, WINDOW, {}), /1\/2 次加购或运费检查未通过/);
+  assert.match(watchVerdictLine(log, WINDOW, {}), /1\/2 次加購或運費檢查未通過/);
 });
 
 test('probes that could not measure say so instead of vouching for the store', () => {
@@ -617,27 +617,27 @@ test('probes that could not measure say so instead of vouching for the store', (
     { at: WINDOW.startMs + 60_000, status: 'unmeasured' },
     { at: WINDOW.startMs + 600_000, status: 'unmeasured' },
   ] };
-  assert.match(watchVerdictLine(log, WINDOW, {}), /都没测准/);
+  assert.match(watchVerdictLine(log, WINDOW, {}), /都沒測準/);
 });
 
 test('with nothing inside the window, the nearest run is offered with its age attached', () => {
   const now = Date.parse('2026-09-24T10:51:00Z');
   const log = { entries: [{ at: now - 25 * 60_000, status: 'ok' }] };
   const line = watchVerdictLine(log, WINDOW, { nowMs: now });
-  assert.match(line, /该时段前后没有记录/);
-  assert.match(line, /25 分钟前/);
+  assert.match(line, /該時段前後沒有記錄/);
+  assert.match(line, /25 分鐘前/);
 });
 
 test('a stale probe is not allowed to pose as evidence', () => {
   const now = Date.parse('2026-09-24T10:51:00Z');
   const log = { entries: [{ at: now - 5 * 3_600_000, status: 'ok' }] };
-  assert.match(watchVerdictLine(log, WINDOW, { nowMs: now }), /太旧，不作数/);
+  assert.match(watchVerdictLine(log, WINDOW, { nowMs: now }), /太舊，不作數/);
 });
 
 test('no log at all is stated plainly, never silently omitted', () => {
   // A missing probe must read as "we do not know", never as reassurance.
-  assert.match(watchVerdictLine(null, WINDOW, {}), /没有记录/);
-  assert.match(watchVerdictLine({ entries: [] }, WINDOW, {}), /没有记录/);
+  assert.match(watchVerdictLine(null, WINDOW, {}), /沒有記錄/);
+  assert.match(watchVerdictLine({ entries: [] }, WINDOW, {}), /沒有記錄/);
 });
 
 test('the probe line is only ever a line, never a gate', () => {

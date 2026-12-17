@@ -16,6 +16,7 @@
    Nothing is sent while GitHub Actions itself is having an incident: the
    Worker already reports a monitoring outage once, and a workflow failing
    inside one is the same event. */
+import { sendChecked } from '../workers/telegram-transport.mjs';
 import fs from 'node:fs';
 import {
   activeActionsIncident,
@@ -71,18 +72,9 @@ function preparedAlert() {
 if (decision.notify && !incident) try {
   const consecutive = decision.reason.startsWith('consecutive_failures:') ? Number(decision.reason.split(':')[1]) : null;
   const alert = preparedAlert() || workflowFailureAlert({ workflowFile, workflow, job, commit, detail, consecutive, site, runUrl });
-  const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      chat_id: chatId,
-      text: alert.text.slice(0, 3900),
-      disable_web_page_preview: true,
-      disable_notification: alert.silent,
-    }),
-  });
-  if (!response.ok) console.error(`Telegram API error ${response.status}: ${await response.text()}`);
-  else console.log('Telegram workflow-failure notification sent.');
+  await sendChecked(process.env, alert.text, alert.silent);
+  console.log('Telegram workflow-failure notification sent.');
 } catch (error) {
+  console.error('::error::Telegram delivery could not be confirmed');
   console.error(`Workflow-failure notification failed: ${error?.message || error}`);
 }

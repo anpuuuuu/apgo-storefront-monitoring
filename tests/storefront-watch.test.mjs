@@ -37,7 +37,7 @@ test('a successful quote with no shipping methods is a broken store', () => {
      out. This is the case the whole probe exists for. */
   const judgement = judgeProbe(okProbe({ rates: [] }));
   assert.equal(judgement.status, BROKEN);
-  assert.match(judgement.reasons[0], /结不了账/);
+  assert.match(judgement.reasons[0], /結不了帳/);
 });
 
 test('throttling is never reported as a broken store', () => {
@@ -205,11 +205,11 @@ test('the alert says what a shopper would have hit, and names the product', () =
     runUrl: 'https://example.test/run',
   });
   assert.match(text, /APGO Laundry Salt/);
-  assert.match(text, /结不了账/);
-  assert.match(text, /已持续约 40 分钟/);
+  assert.match(text, /結不了帳/);
+  assert.match(text, /已持續約 40 分鐘/);
   // The message has to say the probe never checks out, because someone will
   // eventually ask whether the monitor is placing orders.
-  assert.match(text, /不会打开结账页或付款/);
+  assert.match(text, /不會打開結帳頁或付款/);
   assert.match(text, /example\.test\/run/);
 });
 
@@ -220,8 +220,8 @@ test('recovery names how long it was broken', () => {
     brokenSince: new Date(Date.parse('2026-09-21T10:00:00Z')).toISOString(),
     nowMs: Date.parse('2026-09-21T11:00:00Z'),
   });
-  assert.match(text, /又能结账了/);
-  assert.match(text, /60 分钟/);
+  assert.match(text, /又能結帳了/);
+  assert.match(text, /60 分鐘/);
 });
 
 test('the watch was armed on evidence, and the probe address is the investigator one', async () => {

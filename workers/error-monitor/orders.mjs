@@ -122,21 +122,21 @@ export function formatMinutes(minutes) {
 export function trafficNote(traffic, nowMs, { maxAgeMinutes = 40, timeZone } = {}) {
   const checkedAtMs = Date.parse(traffic?.checkedAt || '');
   if (!Number.isFinite(checkedAtMs) || (nowMs - checkedAtMs) / 60_000 > maxAgeMinutes) {
-    return 'GA4 流量：读不到（GA4 检查太旧或没跑）';
+    return 'GA4 流量：讀不到（GA4 檢查太舊或沒跑）';
   }
   const current = Number(traffic?.current?.view_item);
   const baseline = Number(traffic?.baseline?.view_item);
   if (!Number.isFinite(current) || !Number.isFinite(baseline) || baseline <= 0) {
-    return 'GA4 流量：读不到（GA4 没给出可比的基线）';
+    return 'GA4 流量：讀不到（GA4 沒給出可比的基線）';
   }
   const startMs = Number(traffic?.windowStartMs);
   const endMs = Number(traffic?.windowEndMs);
   const slot = Number.isFinite(startMs) && Number.isFinite(endMs)
-    ? `GA4 能读到的最近时段（${localTime(startMs, timeZone).slice(6)}–${localTime(endMs, timeZone).slice(6)}）`
-    : '同时段';
+    ? `GA4 能讀到的最近時段（${localTime(startMs, timeZone).slice(6)}–${localTime(endMs, timeZone).slice(6)}）`
+    : '同時段';
   const ratio = current / baseline;
-  if (ratio >= 0.6) return `${slot}流量正常（看商品 ${current}，平时 ${baseline}）→ 重点查结账`;
-  return `${slot}流量也只有平时的 ${Math.round(ratio * 100)}%（看商品 ${current}，平时 ${baseline}）→ 可能是广告停了或淡时段`;
+  if (ratio >= 0.6) return `${slot}流量正常（看商品 ${current}，平時 ${baseline}）→ 重點查結帳`;
+  return `${slot}流量也只有平時的 ${Math.round(ratio * 100)}%（看商品 ${current}，平時 ${baseline}）→ 可能是廣告停了或淡時段`;
 }
 
 /* Both severities ring. The owner was explicit that a stop in orders must
@@ -145,15 +145,15 @@ export function trafficNote(traffic, nowMs, { maxAgeMinutes = 40, timeZone } = {
 export function orderGapAlert(site, evaluation, lastOrderAtMs, timeZone, traffic = null, nowMs = Date.now()) {
   return buildAlert({
     level: 'act',
-    title: `已经 ${duration(evaluation.ageMinutes * 60_000)}没收到新订单记录`,
+    title: `已經 ${duration(evaluation.ageMinutes * 60_000)}沒收到新訂單記錄`,
     site: site.label,
     store: STORE.maybe,
     lines: [
       Number.isFinite(lastOrderAtMs)
-        ? `上次记录的下单时间是 ${localTime(lastOrderAtMs, timeZone)}。平时很少超过 ${duration(evaluation.thresholdMinutes * 60_000)}没单。`
-        : '还没有收到过任何订单记录。',
+        ? `上次記錄的下單時間是 ${localTime(lastOrderAtMs, timeZone)}。平時很少超過 ${duration(evaluation.thresholdMinutes * 60_000)}沒單。`
+        : '還沒有收到過任何訂單記錄。',
       trafficNote(traffic, nowMs, { timeZone }),
-      '请先核对 Shopify 后台和订单推送。若后台也没有新订单，再用手机检查到付款页。',
+      '請先核對 Shopify 後台和訂單推送。若後台也沒有新訂單，再用手機檢查到付款頁。',
     ],
     atMs: nowMs,
     timeZone,
@@ -169,10 +169,10 @@ export function orderRecoveryAlert(site, lastOrderAtMs, previousOrderAtMs, timeZ
   const gap = Number.isFinite(previousOrderAtMs) ? lastOrderAtMs - previousOrderAtMs : null;
   return buildAlert({
     level: 'ok',
-    title: '收到新订单记录了',
+    title: '收到新訂單記錄了',
     site: site.label,
     store: STORE.fine,
-    lines: [`新记录的下单时间（${localTime(lastOrderAtMs, timeZone)}）${gap ? `，两笔记录相隔 ${duration(gap)}` : ''}。`],
+    lines: [`新記錄的下單時間（${localTime(lastOrderAtMs, timeZone)}）${gap ? `，兩筆記錄相隔 ${duration(gap)}` : ''}。`],
     atMs: nowMs,
     timeZone,
   });
@@ -185,12 +185,12 @@ export function orderPushAlert(site, kind, { ageMinutes = null, nowMs = Date.now
   const never = kind === 'missing';
   return buildAlert({
     level: 'watch',
-    title: never ? '订单通知还没接上' : `订单通知 ${duration(ageMinutes * 60_000)}没进来`,
+    title: never ? '訂單通知還沒接上' : `訂單通知 ${duration(ageMinutes * 60_000)}沒進來`,
     site: site.label,
-    store: '看不到订单',
+    store: '看不到訂單',
     lines: never
-      ? ['Shopify 还没有把任何订单推送给监控，可能是 Shopify Flow 没设置好。接上之前，「多久没订单」这条监控是看不到的。']
-      : ['可能真的没有订单，也可能是推送（Shopify Flow）断了。请先确认 Shopify Flow 在正常运行，再判断是不是没生意。'],
+      ? ['Shopify 還沒有把任何訂單推送給監控，可能是 Shopify Flow 沒設定好。接上之前，「多久沒訂單」這條監控是看不到的。']
+      : ['可能真的沒有訂單，也可能是推送（Shopify Flow）斷了。請先確認 Shopify Flow 在正常運行，再判斷是不是沒生意。'],
     atMs: nowMs,
     details: [`orders push ${never ? 'never received' : `last received ${formatMinutes(ageMinutes)} ago`}`],
   });
@@ -313,8 +313,8 @@ async function checkPushEvidence(env, site, now, lastOrderAtMs, receivedAt, mode
       next.open = true;
       await logAlert(env.DB, key('self-health'), 'orders_push_disagree', { source: ga ? 'ga4' : 'shopify', receivedAt });
       const alert = buildAlert({ level: 'watch', site: site.label, atMs: now,
-        title: '有成交记录，订单推送未跟上', store: '订单数据待核对',
-        lines: ['请先核对 Shopify 后台订单和订单推送 Flow。暂时无法用推送判断是否停单。'] });
+        title: '有成交記錄，訂單推送未跟上', store: '訂單資料待核對',
+        lines: ['請先核對 Shopify 後台訂單和訂單推送 Flow。暫時無法用推送判斷是否停單。'] });
       if (env.PHASE3_NOTIFICATIONS === 'armed') await notifyThrottled(env, site, 'push-disagree', alert, now, mode);
     }
     next.seen = now;

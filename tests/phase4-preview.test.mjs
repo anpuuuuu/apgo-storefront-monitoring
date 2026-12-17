@@ -129,6 +129,7 @@ test('Flow counts late, missing, incomplete or repeated snapshots separately fro
 
 test('actual D1 layout, site isolation, day cutoffs and no live sent flag even for a clean evening',async t=>{
   const l=local(t), db=l.env.DB;
+  l.put('ga4:daily:confirmed:20261213',{targetDate:'20261213',stage:'confirm',persistentCount:0});
   l.put('orders:last',orderLast);
   l.put('orders:log',{entries:[{at:start-1,id:'private'},{at:start+1},{at:now-m}]});
   l.put('shopify:checkout-completion',shopify);

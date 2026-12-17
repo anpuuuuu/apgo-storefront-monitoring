@@ -62,20 +62,8 @@ async function main() {
     RUN_URL ? `详情: ${RUN_URL}` : '',
   ].filter(Boolean);
 
-  const resp = await fetch(`https://api.telegram.org/bot${TOKEN}/sendMessage`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      chat_id: CHAT_ID,
-      text: lines.join('\n'),
-      disable_web_page_preview: true,
-    }),
-  });
-  if (!resp.ok) {
-    console.error(`Telegram API error ${resp.status}: ${await resp.text()}`);
-  } else {
-    console.log('Telegram notification sent.');
-  }
+  const {sendChecked}=await import('../workers/telegram-transport.mjs');
+  await sendChecked(process.env,lines.join('\n'),true);
 }
 
 main().catch((err) => console.error('notify failed:', err));

@@ -1,3 +1,4 @@
+import { sendChecked } from '../workers/telegram-transport.mjs';
 import { readFileSync } from 'node:fs';
 import { getSite, siteLayer } from './site-config.mjs';
 
@@ -138,12 +139,7 @@ export async function telegram(message, { silent: silentOption = false } = {}) {
   // The new format names the store on its second line; only prefix messages
   // that do not mention it at all, so the colour stays the first character.
   const namespacedText = String(text).includes(label) ? String(text) : `[${label}] ${text}`;
-  const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ chat_id: chatId, text: namespacedText.slice(0, 3900), disable_web_page_preview: true, disable_notification: Boolean(silent) }),
-  });
-  if (!response.ok) throw new Error(`Telegram HTTP ${response.status}`);
+  return sendChecked(process.env, namespacedText, silent);
 }
 
 export function median(values) {

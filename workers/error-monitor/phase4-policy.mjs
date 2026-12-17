@@ -99,15 +99,22 @@ export function signals(snapshot, now) {
   const late = snapshot.missingLayers || [];
   const pushLost = !orderLast || (!orderFresh && (now - Date.parse(orderLast.checkedAt) >= 60 * minute
     || now - Date.parse(orderLast.receivedAt) >= 1440 * minute));
-  const stalled = snapshot.failedLayers?.includes('GA4') && !gaFresh;
+  const stalled = (snapshot.failedLayers?.includes('GA4') && !gaFresh) || snapshot.empty?.consecutive >= 6;
   const gap = snapshot.gaps >= 2 || snapshot.planUnknown;
   const issue = snapshot.planUnknown ? '核心購物的預定時段無法核對'
     : '至少連續 ' + snapshot.gaps + ' 輪未取得有效購物結果';
+  const missing = late.filter(k => k !== 'Shopify Flow');
+  if (stalled && !missing.includes('GA4')) missing.push('GA4');
+  const monitorText = (missing.length ? missing.join('、') : '部分排程') + '缺少有效資料。'
+    + (verified ? 'Shopify 結帳報表仍在更新。' : '')
+    + (usable && !badCore ? '最近一次手機購物測試通過。' : '');
+  const blindCommerce = gap && !verified && (late.includes('Shopify Flow')
+    || now - Date.parse(shopify?.scheduledAt) >= 60 * minute);
   return {
     ...(includeHome ? { home: probe(home, '首頁') } : {}),
     cart: probe(cart, '購物車'),
-    core: !usable ? unknown : badCore ? active('Android 手機測試重試後仍失敗。' + detail,
-      core.reason === 'CHECKOUT_TOTAL_UNAVAILABLE' || !core.reason ? 'verify' : 'urgent') : normal,
+    core: !usable ? unknown : badCore ? { step: core.reason || 'unknown', ...active('Android 手機測試重試後仍失敗。' + detail,
+      core.reason === 'CHECKOUT_TOTAL_UNAVAILABLE' || !core.reason ? 'verify' : 'urgent') } : normal,
     shipping: !watchFresh ? unknown
       : watch.coverageChanged && !watch.active ? {kind:'unknown', retired:true}
       : watch.active && watch.status === 'broken' && watch.consecutive >= 2
@@ -127,9 +134,9 @@ export function signals(snapshot, now) {
         ? { ...active('長時間未收到新訂單，上次紀錄為 ' + localTime(orders.lastOrderAtMs), 'verify'), after: orders.lastOrderAtMs }
         : orders?.open === false && Date.parse(orderLast.createdAt) >= orders.lastOrderAtMs
           ? { ...normal, orderAt: Date.parse(orderLast.createdAt) } : unknown,
-    monitor: blind?.open || stalled ? active(stalled ? 'GA4 資料未更新' : '部分排程持續未回報', 'verify')
-      : blind?.open === false && !late.length ? normal : unknown,
-    coverage: gap ? active(issue, 'verify') : usable ? normal : unknown,
+    monitor: blind?.open || stalled ? active(monitorText, 'verify')
+      : blind?.open === false && !late.length && !snapshot.failedLayers?.includes('GA4') ? normal : unknown,
+    coverage: gap ? active(issue, blindCommerce ? 'urgent' : 'verify') : usable ? normal : unknown,
     flow: late.includes('Shopify Flow') ? active('無法取得 Shopify 結帳報表', 'verify')
       : (!verified && shopify && now - Date.parse(shopify.scheduledAt) >= 60 * minute)
       ? active('Shopify 結帳報表已超過一小時未更新', 'verify') : verified ? normal : unknown,
@@ -157,7 +164,8 @@ export function decisions(previous, readings, now) {
     const affected = keys.filter(k => readings[k]?.kind === 'active');
     if (!prior && !affected.length) continue;
     const members = [...new Set([...(prior?.members || []), ...affected])];
-    const names = members.map(k => shoppingSteps[k]).join('、');
+    const acknowledged = prior?.acknowledged?.length ? prior.acknowledged : (prior?.delivered ? retained : []);
+    const names = members.filter(k=>acknowledged.includes(k)).map(k => shoppingSteps[k]).join('、');
     const since = prior?.since ?? now;
     const elapsed = Math.max(0, Math.floor((now - since) / minute));
     // A duplicate delivery, a vanished verification row or a threshold change
@@ -169,22 +177,32 @@ export function decisions(previous, readings, now) {
     if (members.every(k => readings[k]?.kind === 'normal' && (k !== 'checkout' || checkoutClear) &&
         (!['orders','verification'].includes(k) || (after && readings[k].orderAt > after)))) {
       // Only the delivery path can acknowledge an opening.
-      if (prior?.delivered === true) events.push({ group, since, type: 'recovery', silent: true,
+      if (prior?.delivered === true && names) events.push({ group, since, type: 'recovery', silent: true,
         text: '🟢 APGO MY｜' + names + '已恢復\n' + localTime(now) + ' 重新確認，持續 ' + elapsed + ' 分鐘。' });
       continue;
     }
     const urgent = affected.some(k => readings[k].level === 'urgent');
     const title = group === 'shopping' && !urgent ? '購物流程待核對'
       : group === 'sales' && !urgent ? '成交資料待核對' : titles[group];
+    // Stable step identities prevent changing counts or timestamps from paging again.
+    const steps = { ...prior?.steps };
+    let changed = false;
+    for (const k of affected) {
+      const step = readings[k].step || k;
+      if (prior && (!prior.members.includes(k) || (steps[k] && steps[k] !== step))) changed = true;
+      steps[k] = step;
+    }
     const escalate = prior && urgent && !prior.urgent;
-    open[group] = { members, since, title, after, ...(group === 'sales' && earlyHour != null ? {earlyHour} : {}), urgent: Boolean(urgent || prior?.urgent),
+    const update = group === 'shopping' && changed;
+    const revision = (prior?.revision || 0) + (update || escalate ? 1 : 0);
+    open[group] = { members, since, title, after, steps, revision, acknowledged, ...(group === 'sales' && earlyHour != null ? {earlyHour} : {}), urgent: Boolean(urgent || prior?.urgent),
       // A later pass on another product cannot acknowledge a retired product.
       delivered: prior?.delivered === true && !(group === 'shipping' && readings.shipping?.retired),
       pending: !affected.length };
-    if (prior && !escalate) continue;
-    events.push({ group, since, type: escalate ? 'escalate' : 'open', silent: !urgent,
+    if (prior && !escalate && !update) continue;
+    events.push({ group, since, affected, type: escalate ? 'escalate' : update ? 'update' : 'open', revision, silent: !urgent,
       text: [(urgent ? '🔴 APGO MY｜請立即檢查' : '🟡 APGO MY｜待核對') + ' · ' + title,
-        localTime(now) + ' MYT · ' + names, ...affected.map(k => readings[k].text), advice[group]].join('\n') });
+        localTime(now) + ' MYT · ' + (update ? '故障更新 · ' : '') + affected.map(k => shoppingSteps[k]).join('、'), ...affected.map(k => readings[k].text), group === 'data' && urgent ? '手機購物和結帳監控同時中斷。請立即手動試購，並檢查排程與 Shopify Flow。' : advice[group]].join('\n') });
   }
   return { state: { checkedAt: now, open }, events };
 }
