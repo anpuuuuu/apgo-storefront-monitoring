@@ -11,3 +11,20 @@ set -e
 [[ "$output" == *'Telegram notification suppressed'* ]]
 [[ "$output" != *'unexpected-network'* ]]
 echo 'PASS: Shadow uptime fails a simulated outage without state/Telegram network writes.'
+
+# Exercise the ordinary diagnostic offline. Fail for any request to the homepage.
+curl() {
+  if [[ "${!#}" == 'https://apgo.my/cart.js' ]]; then
+    echo 'cart-probed' >&3
+    echo '{"item_count":0,"items":[]}'
+  else
+    echo 'unexpected-network' >&3
+    return 99
+  fi
+}
+export -f curl
+output=$(MONITOR_MODE=shadow FORCE_FAIL=false bash scripts/uptime-check.sh 3>&1 2>&1)
+[[ "$output" == *'apgo-my: OK'* ]]
+[[ "$output" == *'cart-probed'* ]]
+[[ "$output" != *'unexpected-network'* ]]
+echo 'PASS: APGO MY diagnostics only use the cart API.'

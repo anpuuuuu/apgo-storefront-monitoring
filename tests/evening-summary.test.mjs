@@ -31,6 +31,8 @@ test('Layer 1 throttling is reported in the 22:00 summary instead of a standalon
     homepage: { samples: 33, successes: 20, throttles: 13 },
     'cart-api': { samples: 73, successes: 73, throttles: 0 },
   }), '网站检查：首页 20/33 次正常（被 Shopify 限流 13 次，是限制监控，不是网站坏了）；购物车 73/73 次正常');
+  assert.equal(formatLayer1ProbeSummary({ 'cart-api': { samples: 3, successes: 2, throttles: 1 } }),
+    '网站检查：购物车 2/3 次正常（限流 1 次）');
   assert.match(formatLayer1ProbeSummary(null), /读取失败.*不当作 0/);
 });
 

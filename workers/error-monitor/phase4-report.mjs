@@ -1,7 +1,7 @@
 import { crawlerWarning } from './homepage-auth.mjs';
 import { localTime } from '../alert-format.mjs';
 import { minute, measured } from '../core-calendar.mjs';
-import { flowFresh, funnelText, shoppingSteps } from './phase4-policy.mjs';
+import { includeHome, flowFresh, funnelText, shoppingSteps } from './phase4-policy.mjs';
 
 const count = n => Number.isSafeInteger(n) && n >= 0;
 const clock = t => localTime(t).slice(6);
@@ -51,15 +51,15 @@ export function dailyReport(snapshot, state, now) {
   if (core.metered) out.push('購物限流　' + core.metered + '/' + core.expected + ' 輪有完整計數，其中 ' + core.affected + ' 輪遇到 429，共 ' + core.hits + ' 次');
   else if (!snapshot.planUnknown) out.push('購物限流　無完整計數');
 
-  const crawler = crawlerWarning(snapshot.home?.lastSample?.crawler, now);
+  const crawler = includeHome && crawlerWarning(snapshot.home?.lastSample?.crawler, now);
   if (crawler) add('crawler', crawler);
-  const probeText = probes.map(({ name, samples, passes, throttled, latest }) => {
+  const probeText = probes.filter(p => includeHome || p.name !== '首頁').map(({ name, samples, passes, throttled, latest }) => {
     if (!samples || !stillFresh(latest, now, 65)) add(name,name + '缺少近期探測');
     if (samples && passes + throttled < samples) add(name,name + '有非限流失敗，請核對');
     if (samples && throttled > samples / 2) add(name,name + '探測逾半受限，顧客影響未確認');
     return name + ' ' + (samples ? passes + '/' + samples + ' 通過' + (throttled ? '，限流 ' + throttled : '') : '無資料');
   });
-  out.push('網站　' + probeText.join('。'));
+  out.push((includeHome ? '網站　' : '') + probeText.join('。'));
   const watches = watchRows.filter(r => r.at >= start && r.at <= now);
   const latest = watches.at(-1);
   const complete = watches.filter(r => r.measured >= 2).length;

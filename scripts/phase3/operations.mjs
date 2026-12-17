@@ -25,7 +25,7 @@ function beats(lab, age) {
   }
 }
 
-// Run both configured URLs, real validators and the actual alert send path.
+// Run configured targets, real validators and the actual alert send path.
 // t=0 is the last known good sample. A fault starts immediately afterwards.
 async function uptime(name, pathStatus, duration = 15) {
   return withLab(async lab => {
@@ -231,13 +231,10 @@ export async function operations() {
   return {
     uptime: [
       await uptime('outage', (_, m) => m === 5 || m === 10 ? 503 : 200),
-      await uptime('split-recovery', (path, m) => m === 5 || m === 10 ? 503
-        : path === '/cart.js' && m === 15 ? 429 : 200, 30),
-      await uptime('alternating-limits', (path, m) => m === 5 || m === 10 ? 503
-        : (path === '/cart.js' && m === 15) || (path === '/' && m === 30) ? 429 : 200, 50),
       await uptime('cart', (p, m) => p === '/cart.js' && (m === 5 || m === 10) ? 503 : 200),
-      await uptime('throttle', (p, m) => p === '/' && m > 0 && m < 55 ? 429 : 200, 110),
-      await uptime('down-then-limited', (p, m) => p !== '/' || !m || m > 15 ? 200 : m === 15 ? 429 : 503, 30),
+      await uptime('throttle', (p, m) => p === '/cart.js' && m > 0 && m < 55 ? 429 : 200, 110),
+      await uptime('down-then-limited', (_, m) => !m || m > 15 ? 200 : m === 15 ? 429 : 503, 30),
+      await uptime('repeated-limits', (_, m) => !m || m > 30 ? 200 : m < 15 ? 503 : 429, 60),
     ],
     watch: [
       ...await Promise.all(['ok', 'add', 'empty', 'shipping', 'limit', 'pending'].map(f => cartWatch(f, two(f)))),

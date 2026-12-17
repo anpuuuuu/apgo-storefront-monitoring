@@ -17,7 +17,7 @@ export function siteKey(siteId, value) {
 }
 
 export const UPTIME_TARGETS = SITES.filter((site) => site.enabledLayers.includes('layer1')).flatMap((site) => [
-  {
+  site.homepageProbe === false ? null : {
     siteId: site.id,
     id: `${site.id}:homepage`,
     url: `${site.baseUrl.replace(/\/$/, '')}/`,
@@ -41,7 +41,7 @@ export const UPTIME_TARGETS = SITES.filter((site) => site.enabledLayers.includes
       }
     },
   },
-]);
+].filter(Boolean));
 
 export const LIMITS = {
   bodyBytes: 8_192,

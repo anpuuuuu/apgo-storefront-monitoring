@@ -298,12 +298,16 @@ async function updateSiteState(env, site, siteSamples, now) {
   const recovered = checks.filter(c => c.events.includes('recovery'));
   const affected = checks.filter(c => c.state.incidentOpen);
   const owner = siteKey(site.id, 'layer1:affected');
-  const earlier = await getState(env.DB, owner);
-  if (down.length || recovered.length || earlier?.ids?.length) {
+  const saved = await getState(env.DB, owner);
+  // Retiring a probe must neither announce recovery nor block a cart incident.
+  const ids = (saved?.ids || []).filter(id => checks.some(c => c.sample.id === id));
+  const earlier = { ids, notified: ids.length > 0 && saved?.notified };
+  const retired = ids.length !== (saved?.ids?.length || 0);
+  if (down.length || recovered.length || ids.length || retired) {
     const names = [...new Set([...(earlier?.ids || []), ...affected.map(c => c.sample.id), ...recovered.map(c => c.sample.id)])];
     // Even the member that recovered first may now be throttled again.
     // Keep the group pending until all of its current samples are usable.
-    const complete = !affected.length && names.every(id => checks.some(c =>
+    const complete = names.length > 0 && !affected.length && names.every(id => checks.some(c =>
       c.sample.id === id && !c.sample.skipped && c.sample.ok));
     const delegated = env.PHASE5_OWNER && site.id === 'apgo-my';
     if (!delegated && ((down.length && !earlier?.notified) || (complete && earlier?.notified))) {
@@ -324,7 +328,7 @@ async function updateSiteState(env, site, siteSamples, now) {
       }
       await sendTelegram(env, alert.text, { silent: alert.silent });
     }
-    if (down.length || recovered.length || complete) await setState(env.DB, owner, {
+    if (retired || down.length || recovered.length || complete) await setState(env.DB, owner, {
       ids: complete ? [] : names, notified: !delegated && !complete && Boolean(down.length || earlier?.notified),
     });
   }

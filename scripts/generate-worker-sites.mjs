@@ -10,6 +10,7 @@ const sites = (config.sites || []).filter((site) => site.enabled).map((site) => 
   label: site.alertLabel || site.name,
   origins: site.storefrontOrigins || [new URL(site.baseUrl).origin],
   baseUrl: site.baseUrl,
+  homepageProbe: site.homepageProbe !== false,
   repository: site.repository,
   repositoryId: String(site.repositoryId),
   branchRef: `refs/heads/${site.defaultBranch}`,

@@ -3,6 +3,7 @@ import test from 'node:test';
 import { timingSafeEqual } from 'node:crypto';
 import { reportResult, coreReceipt } from '../scripts/report-core-result.mjs';
 import { checkCoreHealth, coreHealthRow } from '../workers/error-monitor/core-health.mjs';
+import { runScheduledUptime } from '../workers/error-monitor/uptime.mjs';
 import worker from '../workers/error-monitor/index.mjs';
 import { sampleRecentCommerce } from '../scripts/recent-commerce.mjs';
 import { hourlyReview, evaluateCheckout, recentCommerce } from '../workers/shopify-completion.mjs';
@@ -23,6 +24,25 @@ test('the lab blocks unknown requests and restores process state, even on error'
   assert.deepEqual({ Date, fetch, exit: process.exit, log: console.log, token: process.env.TELEGRAM_BOT_TOKEN }, before);
 });
 
+test('the scheduled MY heartbeat retires old homepage state without a recovery or extra fetch', async () => {
+  await withLab(async lab => {
+    lab.put('layer1:affected',{ ids:['apgo-my:homepage'], notified:true });
+    const calls=[];
+    lab.shop = path => { calls.push(path); return Response.json({item_count:0,items:[]}); };
+    for (const layer of ['layer2','layer3','layer4','watch']) {
+      lab.sql.prepare('INSERT INTO monitor_heartbeats(layer,source,observed_at) VALUES (?,?,?)')
+        .run('apgo-my:'+layer,'test',new Date().toISOString());
+    }
+    const tick = await runScheduledUptime(lab.env,Date.now());
+    assert.deepEqual(calls,['/cart.js']);
+    assert.equal(tick.samples[0].ok,true);
+    assert.deepEqual(lab.get('layer1:affected'),{ids:[],notified:false});
+    const heartbeat=lab.sql.prepare("SELECT detail FROM monitor_heartbeats WHERE layer='apgo-my:layer1'").get();
+    assert.deepEqual(JSON.parse(heartbeat.detail).samples.map(s=>s.id),['apgo-my:cart-api']);
+    assert.deepEqual(lab.messages,[]);
+  });
+});
+
 test('outages, storefront probes and scheduler failures remain separate observations', async () => {
   const { uptime, watch, orders, orderMismatch, flow, github, heartbeat, layer4Loss, dispatcher, core } = await operations();
   const byName = rows => Object.fromEntries(rows.map(r => [r.name, r]));
@@ -33,8 +53,8 @@ test('outages, storefront probes and scheduler failures remain separate observat
     assert.ok(u[name].events.includes('down') && u[name].events.includes('recovery'));
   }
   assert.deepEqual(u.outage.messages.map(m => [m.min, m.silent]), [[10, false], [15, true]]);
-  assert.deepEqual(u['alternating-limits'].messages.map(m => [m.min, m.silent]), [[10, false], [45, true]]);
-  assert.deepEqual(u['split-recovery'].messages.map(m => [m.min, m.silent]), [[10, false], [30, true]]);
+  assert.ok(u.outage.samples.every(row => row.length === 2), 'one MY target per slot');
+  assert.deepEqual(u['repeated-limits'].messages.map(m => [m.min, m.silent]), [[10, false], [60, true]]);
   assert.equal(u.throttle.events.includes('down'), false);
   assert.deepEqual(u.throttle.samples.filter(s => s[1] === 429).map(s => s[0]), [5, 20, 50]);
   assert.equal(u['down-then-limited'].messages.some(m => m.min === 15 && m.silent), false);

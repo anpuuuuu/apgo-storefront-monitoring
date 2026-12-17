@@ -103,7 +103,7 @@ function model(at=now) {
   const midnight=Math.floor((at+8*h)/day)*day-8*h;
   return {...base,start:midnight,orderCoverage:true,ordersToday:8,coreRows:[good],
     watchRows:[{at:at-m,measured:1,broken:0,status:'unmeasured'}],
-    probes:[{name:'首頁',samples:4,passes:4,throttled:0,latest:at-m}],
+    probes:[{name:'購物車',samples:4,passes:4,throttled:0,latest:at-m}],
     flow:{all:4,human:4,due:4,pairs:2,revised:1},rollout:true,failedLayers:['運費']};
 }
 test('one actionable shipping issue, no fictitious startup gap and a real missing slot still counts',()=>{

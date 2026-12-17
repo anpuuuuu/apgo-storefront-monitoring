@@ -59,7 +59,7 @@ async function dailyLayer1ProbeSummary(startMs, endMs) {
          AND created_at >= datetime(?2 / 1000, 'unixepoch')
          AND created_at < datetime(?3 / 1000, 'unixepoch')
        GROUP BY target`,
-      [`${site.id}:%`, startMs, endMs]
+      [`${site.id}:${site.homepageProbe === false ? 'cart-api' : '%'}`, startMs, endMs]
     );
     return Object.fromEntries(rows.map((row) => [String(row.target).split(':').at(-1), {
       samples: Number(row.samples || 0),
