@@ -62,3 +62,36 @@ test('single delivery checks the destination and sends exactly once, including o
     assert.deepEqual(calls, ['getMe', 'getChat', 'sendMessage']);
   }
 });
+
+test('manual daily preview sends once silently, cannot consume the evening marker or replay a run',async t=>{
+  const {laboratory}=await import('../scripts/phase3/lab.mjs');
+  const l=laboratory();
+  t.after(()=>l.close());
+  const journal={checkedAt:Date.now()-60000,open:{},history:[],jobs:[]};
+  l.put('phase5:delivery',journal);
+  const messages=[], logs=[];
+  const options={
+    env:{...env,DAILY_PREVIEW:'true',SINGLE_DELIVERY:'true'},
+    log:s=>logs.push(s),
+    query:async(sql,params=[])=>{
+      assert.match(sql,/^SELECT /);
+      return l.env.DB.prepare(sql).bind(...params).all().results;
+    },
+    request:async(url,init)=>{
+      if(url.endsWith('/getMe'))return Response.json({ok:true,result:{is_bot:true}});
+      if(url.endsWith('/getChat'))return Response.json({ok:true,result:{id:-123,type:'group'}});
+      messages.push(JSON.parse(init.body));
+      return Response.json({ok:true,result:{message_id:52,chat:{id:-123}}});
+    },
+  };
+  await validateCredentials(options);
+  assert.equal(messages.length,1);
+  assert.equal(messages[0].disable_notification,true);
+  assert.match(messages[0].text,/^【試發】.*22:00[\s\S]*營運日報[\s\S]*真人累計/);
+  assert.doesNotMatch(logs.join(' '),/真人累計|fake-secret|-123/);
+  assert.deepEqual(l.get('phase5:delivery'),journal);
+  assert.equal(l.sql.prepare('SELECT count(*) n FROM state').get().n,1);
+  await assert.rejects(validateCredentials({...options,env:{...options.env,GITHUB_RUN_ATTEMPT:'2'}}),/new APGO MY/);
+  await assert.rejects(validateCredentials({...options,query:async sql=>sql.includes('SELECT 1')?[{ok:1}]:[]}),/before send/);
+  assert.equal(messages.length,1);
+});

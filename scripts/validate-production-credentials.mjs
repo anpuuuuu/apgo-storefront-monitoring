@@ -2,6 +2,34 @@ import { pathToFileURL } from 'node:url';
 import { postMessage } from '../workers/error-monitor/notification-delivery.mjs';
 import { d1, site } from './monitor-lib.mjs';
 
+import { getState } from '../workers/error-monitor/db.mjs';
+import { snapshot } from '../workers/error-monitor/phase4-preview.mjs';
+import { decisions, signals } from '../workers/error-monitor/phase4-policy.mjs';
+import { dailyReport } from '../workers/error-monitor/phase4-report.mjs';
+
+// The manual preview has no write path, even when run during the evening cron.
+export async function reportPreview(query, now) {
+  const db = {
+    prepare(sql) {
+      if (!/^SELECT\s/i.test(sql.trim()) || sql.includes(';')) throw Error('Expected one read');
+      return { bind(...params) {
+        return {
+          first: async () => (await query(sql, params))[0],
+          all: async () => ({ results: await query(sql, params) }),
+        };
+      }};
+    },
+  };
+  const previous = await getState(db, 'apgo-my:phase5:delivery');
+  if (!previous?.open || previous.checkedAt > now) throw Error('Missing or newer journal');
+  const data = await snapshot(db, now, true);
+  if (data.extrasMissing) throw Error('Report inputs unavailable');
+  const {state} = decisions(previous, signals(data, now), now);
+  const report = dailyReport(data, state, now);
+  const text = report.text.replace('過去 24 小時有', '本期已彙整');
+  return { silent:true, text:'【試發】即時預覽，不影響 22:00 正式日報。\n' + text };
+}
+
 // A manual rollout probe, not a website incident. Never log Telegram response bodies.
 export async function validateCredentials({ env = process.env, request = fetch, query = d1, log = console.log } = {}) {
   for (const name of ['MONITOR_SITE_ID', 'CF_ACCOUNT_ID', 'CF_API_TOKEN', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID']) {
@@ -33,6 +61,18 @@ export async function validateCredentials({ env = process.env, request = fetch, 
     throw new Error('Telegram destination is not the configured monitoring group');
   }
   log('Telegram bot and configured group verified.');
+  if (env.DAILY_PREVIEW === 'true') {
+    if (env.MONITOR_SITE_ID !== 'apgo-my' || (env.GITHUB_RUN_ATTEMPT && env.GITHUB_RUN_ATTEMPT !== '1'))
+      throw Error('Daily preview requires a new APGO MY dispatch');
+    let job;
+    try { job = await reportPreview(query, Date.now()); }
+    catch { throw Error('Daily preview read failed before send'); }
+    const receipt = await postMessage(env, job, request);
+    if (receipt.status !== 'sent' || String(receipt.chatId) !== env.TELEGRAM_CHAT_ID)
+      throw Error('Daily preview unconfirmed. Check the group before any new dispatch.');
+    log('Telegram confirmed one silent daily preview to the configured group with a valid message ID.');
+    return;
+  }
   if (env.SINGLE_DELIVERY === 'true') {
     // Use the same sender as the live Worker. Never retry an ambiguous result.
     const job = {
