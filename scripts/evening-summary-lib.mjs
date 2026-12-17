@@ -75,10 +75,9 @@ export function formatLayer1ProbeSummary(probes) {
   const homepage = probes?.homepage;
   const cart = probes?.['cart-api'];
   if (!homepage && !cart) return '网站检查：今天没有记录';
-  const homepageText = homepage
-    ? `首页 ${homepage.successes}/${homepage.samples} 次正常${homepage.throttles ? `（被 Shopify 限流 ${homepage.throttles} 次，是限制监控，不是网站坏了）` : ''}`
-    : '首页没有记录';
-  const cartText = cart ? `购物车 ${cart.successes}/${cart.samples} 次正常` : '购物车没有记录';
+  const cartText = cart ? `购物车 ${cart.successes}/${cart.samples} 次正常${cart.throttles ? '（限流 ' + cart.throttles + ' 次）' : ''}` : '购物车没有记录';
+  if (!homepage) return '网站检查：' + cartText;
+  const homepageText = `首页 ${homepage.successes}/${homepage.samples} 次正常${homepage.throttles ? `（被 Shopify 限流 ${homepage.throttles} 次，是限制监控，不是网站坏了）` : ''}`;
   return `网站检查：${homepageText}；${cartText}`;
 }
 

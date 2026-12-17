@@ -98,6 +98,7 @@
     {
       "id": "apgo-my",
       "siteId": "apgo-my",
+      "homepageProbe": false,
       "name": "APGO Malaysia (Shopify)",
       "alertLabel": "APGO MY",
       "type": "shopify",

@@ -6,7 +6,7 @@
 
 | 監控範圍 | 頻率 | 主要執行位置 |
 | --- | --- | --- |
-| Layer 1 首頁、購物車 API | 每 5 分鐘，限流時退避 | Cloudflare Error Monitor |
+| Layer 1 購物車 API | 每 5 分鐘，限流時退避 | Cloudflare Error Monitor |
 | Layer 2 固定 Android 購物流程 | 每小時 15、45 分 | Dispatcher → [核心流程](.github/workflows/core-shopping-watch.yml) |
 | Layer 2 廣告頁及主題發版回歸 | 每日 09:37 排程及主題更新後 | [瀏覽器巡檢](.github/workflows/site-health-v2.yml) |
 | Layer 3 瀏覽器與資源錯誤 | 即時收集，每 5 分鐘彙整 | 主題程式及 Worker |
@@ -22,14 +22,14 @@
 | 🔴 請立即檢查 | 按訊息中的失敗步驟重試。成交異常先查 Shopify 最新訂單及付款紀錄 |
 | 🟡 待核對 | 先排除報表延遲、漏跑、訂單推送中斷或金額暫時讀不到 |
 | 🟢 已恢復 | 已送達的事件在受影響項目都通過後，靜音通知一次 |
-| 22:00 靜音營運日報 | 看當日購物覆蓋、首頁與購物車限流、運費、訂單、Flow 送達及最近兩個完整小時的真人完成率 |
+| 22:00 靜音營運日報 | 看當日購物覆蓋、手機與購物車限流、運費、訂單、Flow 送達及最近兩個完整小時的真人完成率 |
 
 正常的單輪檢查不發訊息。Phase 5 統一處理購物、運費、成交、監控資料與日報。同一事件合併，可由待核對升級一次。瀏覽器錯誤、廣告巡檢和其他專用通知沿用各自規則。詳見[正式通知交接](docs/PHASE4-PREVIEW.md#phase-5-部署與交接)。
 
 ## Layer 1
 
-- Cloudflare Cron `*/5 * * * *` 并行检查 `https://apgo.my/` 与 `https://apgo.my/cart.js`。
-- 首頁與購物車 API 各自檢查，連續失敗才判斷中斷。429 單獨記錄，按 15、30、60 分鐘退避，日報列出受限次數。首頁使用 [Shopify Web Bot Auth](docs/HOMEPAGE-AUTH.md)，簽章不保證免受限流。
+- APGO MY 每 5 分鐘檢查 `/cart.js` 回應及購物車資料格式。連續兩次失敗才判斷中斷。429 單獨記錄，按 15、30、60 分鐘退避。
+- 2026-12-17 停用[獨立首頁探測](docs/HOMEPAGE-AUTH.md)。首頁仍由下方手機購物流程每半小時開啟。購物車 API 正常時，首頁本身仍可能有渲染或導覽故障。
 - 连续三次超过 5 秒发 Slow Response。
 - D1 保存样本、状态、告警和 Scheduled Time 去重。
 - 正式 Worker 使用 `CRON_ENABLED=true`。監控缺口與顧客購物故障分開處理。

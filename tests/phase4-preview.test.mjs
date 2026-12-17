@@ -33,7 +33,8 @@ test('coincident failures open once. 429, old results and partial recovery keep 
   const a = read({ home: down, cart: down, core: fail });
   assert.equal(a.events.length,1);
   assert.equal(a.events[0].silent,false);
-  assert.match(a.events[0].text,/首頁、購物車、手機購物流程/);
+  assert.match(a.events[0].text,/購物車、手機購物流程/);
+  assert.doesNotMatch(a.events[0].text,/首頁/);
   assert.match(a.events[0].text,/加購後沒有送出請求/);
   assert.equal(read({ core:fail },a.state,1).events.length,0);
   const b = read({ core:{...core,status:'shopify_429'} },a.state,2);
@@ -49,6 +50,18 @@ test('coincident failures open once. 429, old results and partial recovery keep 
   assert.equal(closed.events[0].silent,true);
   assert.equal(read({},closed.state,6).events.length,0);
   assert.equal(read({core:fail},closed.state,4).events.length,0);
+});
+
+test('retiring the homepage ignores old failures without suppressing new incidents or faking recovery', () => {
+  const prior = { checkedAt: now-m, open: { shopping: { members:['home'], since:now-m, delivered:true } } };
+  const quiet = read({home:down},prior);
+  assert.deepEqual(quiet.events,[]);
+  assert.deepEqual(quiet.state.open,{});
+  assert.equal(read({home:down,cart:down},prior).events[0].type,'open');
+  prior.open.shopping.members.push('cart');
+  const recovery = read({},prior);
+  assert.equal(recovery.events[0].type,'recovery');
+  assert.doesNotMatch(recovery.events[0].text,/首頁/);
 });
 
 test('incomplete amounts and a single transient are not urgent. A confirmed mismatch escalates once', () => {
@@ -144,6 +157,8 @@ test('actual D1 layout, site isolation, day cutoffs and no live sent flag even f
   assert.deepEqual(report.attention,[]);
   assert.equal(report.silent,true);
   assert.match(report.text,/有效 44\/44/);
+  assert.doesNotMatch(report.text,/首頁|簽章/);
+  assert.match(report.text,/購物車 1\/1/);
   assert.match(report.text,/今天收到 2 筆/);
   assert.match(report.text,/全量 44\/44，真人 44\/44/);
   assert.doesNotMatch(report.text,/private|\.my|https:/);
@@ -163,12 +178,12 @@ test('no data, throttling, partial watches and collisions never become a green r
   assert.doesNotMatch(result.text,/收到 0 筆|目前購物及成交檢查正常/);
   assert.match(result.text,/排程待核對/);
   const w={...watch,measured:1,at:now-m};
-  const partial=dailyReport({...data,watchRows:[w],probes:[{name:'首頁',passes:2,samples:10,throttled:8,latest:now-m}]},{open:{}},now);
+  const partial=dailyReport({...data,watchRows:[w],probes:[{name:'購物車',passes:2,samples:10,throttled:8,latest:now-m}]},{open:{}},now);
   assert.match(partial.text,/未測齊/);
   assert.match(partial.text,/限流 8/);
   const expiring={status:'signed',expiresAt:now+6*24*60*m};
   const renewal=dailyReport({...data,home:{lastSample:{crawler:expiring}}},{open:{}},now);
-  assert.match(renewal.text,/首頁探測簽章將於 .* MYT 到期/);
+  assert.doesNotMatch(renewal.text,/首頁|簽章/);
   assert.match(partial.text,/顧客影響未確認/);
   const results=await Promise.all([previewPhase4(l.env.DB,now),previewPhase4(l.env.DB,now)]);
   assert.equal(results.filter(Boolean).length,1);

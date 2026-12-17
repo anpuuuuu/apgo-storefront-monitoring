@@ -8,6 +8,7 @@ export const MONITOR_SITES = [
       "https://www.apgo.my"
     ],
     "baseUrl": "https://apgo.my",
+    "homepageProbe": false,
     "repository": "anpuuuuu/apgo-theme",
     "repositoryId": "1154313539",
     "branchRef": "refs/heads/main",

@@ -4,7 +4,7 @@ import { assessSlot, calendar, day, half, iso, measured, minute, prefix, readPla
 import { HEARTBEAT_LIMITS, siteById } from './config.mjs';
 import { REVIEW_PREFIX } from './checkout-review.mjs';
 import { getState } from './db.mjs';
-import { signals, decisions } from './phase4-policy.mjs';
+import { signals, decisions, includeHome } from './phase4-policy.mjs';
 import { dailyReport } from './phase4-report.mjs';
 
 const MY = 'apgo-my:';
@@ -80,7 +80,7 @@ async function totals(db, start, now) {
     select(db, `SELECT target,count(*) AS samples,sum(ok) AS passes,
       sum(http_status=429) AS throttled,max(scheduled_time) AS latest
       FROM uptime_samples WHERE scheduled_time >= ?1 AND scheduled_time <= ?2
-      AND target IN ('apgo-my:homepage','apgo-my:cart-api') GROUP BY target`, [start,now]),
+      AND (target='apgo-my:cart-api' OR (?3=1 AND target='apgo-my:homepage')) GROUP BY target`, [start,now,Number(includeHome)]),
     select(db, `SELECT CASE WHEN key LIKE 'apgo-my:shopify:checkout-human:%' THEN 'human' ELSE 'all' END AS source,
       json_extract(value,'$.scheduledAt') AS scheduled,json_extract(value,'$.receivedAt') AS received,
       json_array_length(value,'$.hours') AS n, json_extract(value,'$.hours[#-1].t') AS closed,
@@ -90,8 +90,8 @@ async function totals(db, start, now) {
   ]);
   return {
     ordersToday: orders[0]?.n ?? null, earliest: orders[0]?.earliest, latest: orders[0]?.latest,
-    probes: ['homepage','cart-api'].map((k,i) => ({
-      name: i ? '購物車' : '首頁', ...probes.find(p => p.target === MY+k),
+    probes: (includeHome ? ['homepage','cart-api'] : ['cart-api']).map(k => ({
+      name: k === 'cart-api' ? '購物車' : '首頁', ...probes.find(p => p.target === MY+k),
     })),
     flow: flowCoverage(reports, start, now),
   };
@@ -100,7 +100,8 @@ async function totals(db, start, now) {
 export async function snapshot(db, now, daily = false) {
   const start = Math.floor((now + myOffset) / day) * day - myOffset;
   const keys = {
-    home: 'uptime:apgo-my:homepage', cart: 'uptime:apgo-my:cart-api', health: MY+'core-shopping:health',
+    ...(includeHome ? { home: 'uptime:apgo-my:homepage' } : {}),
+    cart: 'uptime:apgo-my:cart-api', health: MY+'core-shopping:health',
     shopify: MY+'shopify:checkout-completion', watch: MY+'probe:watch', blind: MY+'heartbeat-blind-preview',
     orderLast: MY+'orders:last', verification: MY+'orders:verification', orders: MY+'orders:alert',
     ga: MY+'ga4:realtime:checkout_completion_drop', recent: MY+'ga4:realtime:commerce',

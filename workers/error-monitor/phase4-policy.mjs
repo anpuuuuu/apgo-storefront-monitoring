@@ -1,8 +1,10 @@
 // Decisions only. No network, configuration credentials or delivery side effects.
+import { siteById } from './config.mjs';
 import { localTime } from '../alert-format.mjs';
 import { minute, measured, reasons } from '../core-calendar.mjs';
 import { freshCheckout } from '../shopify-completion.mjs';
 
+export const includeHome = siteById('apgo-my')?.homepageProbe === true;
 export const shoppingSteps = {
   home: '首頁', cart: '購物車', core: '手機購物流程', shipping: '運費探測',
   checkout: 'Shopify 結帳', ga: 'GA4 成交訊號', orders: '訂單推送',
@@ -102,7 +104,8 @@ export function signals(snapshot, now) {
   const issue = snapshot.planUnknown ? '核心購物的預定時段無法核對'
     : '至少連續 ' + snapshot.gaps + ' 輪未取得有效購物結果';
   return {
-    home: probe(home, '首頁'), cart: probe(cart, '購物車'),
+    ...(includeHome ? { home: probe(home, '首頁') } : {}),
+    cart: probe(cart, '購物車'),
     core: !usable ? unknown : badCore ? active('Android 手機測試重試後仍失敗。' + detail,
       core.reason === 'CHECKOUT_TOTAL_UNAVAILABLE' || !core.reason ? 'verify' : 'urgent') : normal,
     shipping: !watchFresh ? unknown
@@ -138,7 +141,7 @@ export function signals(snapshot, now) {
 }
 
 const groups = {
-  shopping: ['home','cart','core'], shipping: ['shipping'],
+  shopping: includeHome ? ['home','cart','core'] : ['cart','core'], shipping: ['shipping'],
   sales: ['checkout','ga','orders'], data: ['monitor','coverage','flow','verification'],
 };
 const titles = { shopping: '購物步驟受阻', shipping: '運費流程受阻', sales: '成交異常', data: '監控資料有缺口' };
@@ -146,7 +149,11 @@ export function decisions(previous, readings, now) {
   if (previous?.checkedAt >= now) return { state: previous, events: [] };
   const open = {}, events = [];
   for (const [group, keys] of Object.entries(groups)) {
-    const prior = previous?.open?.[group];
+    // Discard retired members without issuing a recovery for them. A new
+    // incident on another target must still be able to open immediately.
+    const old = previous?.open?.[group];
+    const retained = old?.members.filter(k => keys.includes(k));
+    const prior = retained?.length ? { ...old, members: retained } : null;
     const affected = keys.filter(k => readings[k]?.kind === 'active');
     if (!prior && !affected.length) continue;
     const members = [...new Set([...(prior?.members || []), ...affected])];

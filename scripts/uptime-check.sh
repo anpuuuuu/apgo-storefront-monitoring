@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# APGO Layer 1: lightweight uptime probe, run every ~10 min by uptime.yml.
+# APGO Layer 1 diagnostic for the configured targets (uptime.yml).
 # Pure curl + jq — no npm, no browser. A failing check is re-tried once after
 # recheck_delay_s so a single edge blip never alerts.
 #
@@ -87,13 +87,15 @@ save_state() { # $1 key, $2 value json
     || echo "::warning::写入状态失败: $1"
 }
 
-check_site() { # $1 baseUrl, $2 type; prints failure reason, empty = OK
+check_site() { # $1 baseUrl, $2 type, $3 homepage enabled; prints failure reason, empty = OK
   local base="$1" type="$2" code body
-  code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 -A "$UA" -L "$base/" 2>/dev/null) || { echo "首页请求失败(连不上)"; return 0; }
-  case "$code" in
-    2*|3*) : ;;
-    *) echo "首页 HTTP $code"; return 0 ;;
-  esac
+  if [ "$3" != "false" ]; then
+    code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 -A "$UA" -L "$base/" 2>/dev/null) || { echo "首页请求失败(连不上)"; return 0; }
+    case "$code" in
+      2*|3*) : ;;
+      *) echo "首页 HTTP $code"; return 0 ;;
+    esac
+  fi
   if [ "$type" = "shopify" ]; then
     body=$(curl -sS --max-time 20 -A "$UA" "$base/cart.js" 2>/dev/null) || { echo "/cart.js 请求失败"; return 0; }
     echo "$body" | jq -e 'has("item_count")' >/dev/null 2>&1 || { echo "/cart.js 返回异常(非预期 JSON)"; return 0; }
@@ -117,14 +119,17 @@ while read -r site; do
   type=$(echo "$site" | jq -r '.type // "shopify"')
   [ -z "$base" ] && continue
 
+  homepage=$(echo "$site" | jq -r '.homepageProbe != false')
+  subject="网站"
+  if [ "$homepage" = "false" ]; then subject="购物车接口"; fi
   if [ "$FORCE_FAIL" = "true" ]; then
     reason="手动测试(force_fail)"
   else
-    reason=$(check_site "$base" "$type")
+    reason=$(check_site "$base" "$type" "$homepage")
     if [ -n "$reason" ]; then
       echo "$id: 第一次检查失败($reason),${RECHECK_DELAY}s 后复查..."
       sleep "$RECHECK_DELAY"
-      reason=$(check_site "$base" "$type")
+      reason=$(check_site "$base" "$type" "$homepage")
     fi
   fi
 
@@ -153,9 +158,9 @@ while read -r site; do
         echo "$id: 距上次告警 ${age_min} 分钟(<${REALERT_MIN}),不重复通知"
         continue
       fi
-      tg_send "🔴 网站仍然打不开
+      tg_send "🔴 ${subject}仍然无法访问
 ${label} · 店铺有问题｜要你马上处理
-从 $(short_time "${prev_since:-未知}") 起一直打不开，顾客现在很可能进不了网站。
+从 $(short_time "${prev_since:-未知}") 起一直无法访问，请核对顾客的购物流程。
 时间 ${NOW_SHORT}
 —— 技术细节 ——
 ${reason}
@@ -163,10 +168,10 @@ ${RUN_URL}"
       save_state "uptime:$id" "$(jq -cn --arg s "$prev_since" --argjson se "$prev_since_epoch" --argjson t "$NOW_EPOCH" '{status:"down",since:$s,since_epoch:$se,last_alert_at:$t}')"
       log_alert "realert" "$(jq -cn --arg id "$id" --arg r "$reason" '{site:$id,reason:$r}')"
     else
-      tg_send "🔴 网站打不开
+      tg_send "🔴 ${subject}无法访问
 ${label} · 店铺有问题｜要你马上处理
-检查网站失败，${RECHECK_DELAY} 秒后再查还是失败，顾客现在很可能进不了网站。
-请用手机打开网站试一下；如果确实打不开，先看 Shopify 后台有没有异常通知。
+检查${subject}失败，${RECHECK_DELAY} 秒后复查仍然失败。
+请用手机打开网站并测试购物车，再查看 Shopify 后台。
 时间 ${NOW_SHORT}
 —— 技术细节 ——
 ${reason}
@@ -179,9 +184,9 @@ ${RUN_URL}"
     if [ "$prev_status" = "down" ]; then
       down_min="?"
       [ "$prev_since_epoch" -gt 0 ] && down_min=$(( (NOW_EPOCH - prev_since_epoch) / 60 ))
-      tg_send "✅ 网站恢复了
+      tg_send "✅ ${subject}恢复了
 ${label} · 店铺正常｜不用处理
-网站又能打开了，这次大约打不开 ${down_min} 分钟（$(short_time "${prev_since:-未知}") 起）。
+${subject}恢复访问，这次异常持续约 ${down_min} 分钟（$(short_time "${prev_since:-未知}") 起）。
 时间 ${NOW_SHORT}" silent
       save_state "uptime:$id" '{"status":"up"}'
       log_alert "recovery" "$(jq -cn --arg id "$id" --argjson m "${down_min/\?/0}" '{site:$id,down_minutes:$m}')"

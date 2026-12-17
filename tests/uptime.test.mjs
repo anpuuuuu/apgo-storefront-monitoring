@@ -108,7 +108,13 @@ test('a 429 run backs off and rolls up separately from real outages', async () =
   assert.deepEqual(mixed.events, []);
 });
 
-const home = UPTIME_TARGETS.find(t=>t.id==='apgo-my:homepage');
+test('MY Layer 1 only schedules the cart API, even with homepage credentials configured', () => {
+  assert.deepEqual(UPTIME_TARGETS.filter(t => t.siteId === 'apgo-my').map(t => t.url), ['https://apgo.my/cart.js']);
+});
+
+// Exercise the dormant signing code without adding a production target.
+const home = { id:'apgo-my:homepage', siteId:'apgo-my', url:'https://apgo.my/',
+  validate: async response => { if (response.status !== 200) throw Error('HTTP ' + response.status); } };
 const cart = UPTIME_TARGETS.find(t=>t.id==='apgo-my:cart-api');
 const ref = Math.floor(Date.now()/1000);
 const fake = expires=>({
