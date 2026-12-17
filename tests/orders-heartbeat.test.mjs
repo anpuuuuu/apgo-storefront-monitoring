@@ -109,18 +109,18 @@ test('traffic changes what the alert points at, and never silences it', () => {
   /* Wade, 2026-09-20: still alert when traffic is down too, but say so, so
      the message separates "checkout is broken" from "the ads stopped". */
   const fresh = (current, baseline) => ({ checkedAt: new Date(NOW - 5 * 60_000).toISOString(), current: { view_item: current }, baseline: { view_item: baseline } });
-  assert.match(trafficNote(fresh(120, 130), NOW), /流量正常.*重点查结账/);
-  assert.match(trafficNote(fresh(30, 130), NOW), /只有平时的 23%.*广告停了/);
-  assert.match(trafficNote(fresh(0, 130), NOW), /只有平时的 0%/);
+  assert.match(trafficNote(fresh(120, 130), NOW), /流量正常.*重點查結帳/);
+  assert.match(trafficNote(fresh(30, 130), NOW), /只有平時的 23%.*廣告停了/);
+  assert.match(trafficNote(fresh(0, 130), NOW), /只有平時的 0%/);
   // Stale or unusable GA4 data says so rather than guessing either way.
-  assert.match(trafficNote({ checkedAt: new Date(NOW - 60 * 60_000).toISOString(), current: { view_item: 5 }, baseline: { view_item: 130 } }, NOW), /读不到/);
-  assert.match(trafficNote(null, NOW), /读不到/);
-  assert.match(trafficNote(fresh(10, 0), NOW), /读不到/, "a zero baseline is not a 100% drop");
-  assert.match(trafficNote({ checkedAt: "not a date" }, NOW), /读不到/);
+  assert.match(trafficNote({ checkedAt: new Date(NOW - 60 * 60_000).toISOString(), current: { view_item: 5 }, baseline: { view_item: 130 } }, NOW), /讀不到/);
+  assert.match(trafficNote(null, NOW), /讀不到/);
+  assert.match(trafficNote(fresh(10, 0), NOW), /讀不到/, "a zero baseline is not a 100% drop");
+  assert.match(trafficNote({ checkedAt: "not a date" }, NOW), /讀不到/);
   // The slot is whichever one GA4 has finished, hours older than the order
   // gap since 2026-10-08, so the note names it rather than saying "same time".
   const slot = { ...fresh(120, 130), windowStartMs: Date.parse('2026-10-15T05:00:00Z'), windowEndMs: Date.parse('2026-10-15T05:30:00Z') };
-  assert.match(trafficNote(slot, NOW, { timeZone: TZ }), /^GA4 能读到的最近时段（13:00–13:30）流量正常/);
+  assert.match(trafficNote(slot, NOW, { timeZone: TZ }), /^GA4 能讀到的最近時段（13:00–13:30）流量正常/);
 });
 
 test('the alert says how long, against what, and where to look', () => {
@@ -128,18 +128,18 @@ test('the alert says how long, against what, and where to look', () => {
   assert.equal(formatMinutes(45), '45m');
   const traffic = { checkedAt: new Date(NOW - 5 * 60_000).toISOString(), current: { view_item: 120 }, baseline: { view_item: 130 } };
   const warning = orderGapAlert({ label: 'APGO MY' }, { severity: 'warning', ageMinutes: 430, thresholdMinutes: 420 }, NOW - 430 * 60_000, TZ, traffic, NOW);
-  assert.match(warning.text, /^🔴 已经 7 小时 10 分没收到新订单记录\n/);
-  assert.match(warning.text, /APGO MY · 店铺可能有问题｜要你马上处理/);
-  assert.match(warning.text, /上次记录的下单时间是 09\/08 06:50。平时很少超过 7 小时没单/);
+  assert.match(warning.text, /^🔴 已經 7 小時 10 分沒收到新訂單記錄\n/);
+  assert.match(warning.text, /APGO MY · 店鋪可能有問題｜要你馬上處理/);
+  assert.match(warning.text, /上次記錄的下單時間是 09\/08 06:50。平時很少超過 7 小時沒單/);
   assert.match(warning.text, /流量正常/);
-  assert.match(warning.text, /核对 Shopify 后台和订单推送/);
+  assert.match(warning.text, /核對 Shopify 後台和訂單推送/);
   // The owner was explicit that a stop in orders must reach him: both
   // severities ring, which is why the warning level is red too.
   assert.equal(warning.silent, false);
 
   const critical = orderGapAlert({ label: 'APGO MY' }, { severity: 'critical', ageMinutes: 900, thresholdMinutes: 420 }, NOW - 900 * 60_000, TZ, null, NOW);
-  assert.match(critical.text, /^🔴 已经 15 小时没收到新订单记录/);
-  assert.match(critical.text, /GA4 流量：读不到/);
+  assert.match(critical.text, /^🔴 已經 15 小時沒收到新訂單記錄/);
+  assert.match(critical.text, /GA4 流量：讀不到/);
   assert.equal(critical.silent, false);
   // orderAlertText is the same message as plain text.
   assert.equal(orderAlertText({ label: 'APGO MY' }, { severity: 'critical', ageMinutes: 900, thresholdMinutes: 420 }, NOW - 900 * 60_000, TZ, null, NOW), critical.text);
@@ -147,21 +147,21 @@ test('the alert says how long, against what, and where to look', () => {
 
 test('order recovery says how long the gap was, and does not ring', () => {
   const alert = orderRecoveryAlert({ label: 'APGO MY' }, NOW, NOW - 8 * 60 * 60_000, TZ, NOW);
-  assert.match(alert.text, /^✅ 收到新订单记录了/);
-  assert.match(alert.text, /新记录的下单时间（09\/08 14:00），两笔记录相隔 8 小时/);
+  assert.match(alert.text, /^✅ 收到新訂單記錄了/);
+  assert.match(alert.text, /新記錄的下單時間（09\/08 14:00），兩筆記錄相隔 8 小時/);
   assert.equal(alert.silent, true);
 });
 
 test('a silent order push is reported as "cannot see orders", never as no sales', () => {
   const missing = orderPushAlert({ label: 'APGO MY' }, 'missing', { nowMs: NOW });
-  assert.match(missing.text, /^🟡 订单通知还没接上/);
-  assert.match(missing.text, /看不到订单｜有空看一下/);
+  assert.match(missing.text, /^🟡 訂單通知還沒接上/);
+  assert.match(missing.text, /看不到訂單｜有空看一下/);
   assert.match(missing.text, /Shopify Flow/);
   assert.equal(missing.silent, true);
 
   const stale = orderPushAlert({ label: 'APGO MY' }, 'stale', { ageMinutes: 26 * 60, nowMs: NOW });
-  assert.match(stale.text, /^🟡 订单通知 26 小时没进来/);
-  assert.match(stale.text, /也可能是推送（Shopify Flow）断了/);
+  assert.match(stale.text, /^🟡 訂單通知 26 小時沒進來/);
+  assert.match(stale.text, /也可能是推送（Shopify Flow）斷了/);
 });
 
 test('parseOrderEvent validates the platform-agnostic payload', () => {

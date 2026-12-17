@@ -5,7 +5,7 @@
    exactly as a shopper's browser does: /products.json, POST /cart/add.js,
    GET /cart.js, GET /cart/shipping_rates.json, POST /cart/clear.js. It never
    opens the checkout page, never enters payment details and never creates an
-   order (Wade, 2026-09-15: "你也不会真的点结账对吧"). Server-side fetches send
+   order (Wade, 2026-09-15: "你也不會真的點結帳對吧"). Server-side fetches send
    no GA4 events and load no Layer 3 beacon, so the probe cannot pollute the
    very metrics it investigates.
 
@@ -212,7 +212,7 @@ function summarizeCart(cart) {
 }
 
 function responseError(response) {
-  if (isRateLimited(response)) return 'Shopify 限流（HTTP 429），这次没测到';
+  if (isRateLimited(response)) return 'Shopify 限流（HTTP 429），這次沒測到';
   const json = response.json;
   if (json && typeof json === 'object') {
     if (typeof json.description === 'string') return json.description;
@@ -319,7 +319,7 @@ export function buildSnapshot({ takenAt, address, products, probes }) {
 }
 
 const money = (value, currency = 'RM') => `${currency === 'MYR' || !currency ? 'RM' : currency} ${(Number(value) / 100).toFixed(2)}`;
-const rateText = (rate) => `${rate.name} ${rate.price === 0 ? '免运' : `${rate.currency || 'MYR'} ${rate.price.toFixed(2)}`}`;
+const rateText = (rate) => `${rate.name} ${rate.price === 0 ? '免運' : `${rate.currency || 'MYR'} ${rate.price.toFixed(2)}`}`;
 
 /* Human-readable differences between the nightly snapshot entry and the
    probe taken now. Empty array = nothing changed. */
@@ -329,37 +329,37 @@ export function diffProbe(previous, current) {
   // A throttled run on either side proves nothing about cart or shipping.
   const cartComparable = !previous.rateLimited && !current.rateLimited;
   if (previous.updatedAt && current.updatedAt && previous.updatedAt !== current.updatedAt) {
-    changes.push(`商品在快照之后被修改过（Shopify updated_at ${previous.updatedAt} → ${current.updatedAt}）`);
+    changes.push(`商品在快照之後被修改過（Shopify updated_at ${previous.updatedAt} → ${current.updatedAt}）`);
   }
   if (previous.minPrice !== null && current.minPrice !== null && previous.minPrice !== current.minPrice) {
-    changes.push(`价格 ${previous.minPrice} → ${current.minPrice}`);
+    changes.push(`價格 ${previous.minPrice} → ${current.minPrice}`);
   }
-  if (previous.available && !current.available) changes.push('商品从可购买变成不可购买');
-  if (!previous.available && current.available) changes.push('商品从不可购买变成可购买');
+  if (previous.available && !current.available) changes.push('商品從可購買變成不可購買');
+  if (!previous.available && current.available) changes.push('商品從不可購買變成可購買');
   if (cartComparable && previous.cart && current.cart && previous.cart.itemCount !== current.cart.itemCount) {
-    changes.push(`加 1 件后购物车 ${previous.cart.itemCount} 件 → ${current.cart.itemCount} 件（自动加入的东西变了）`);
+    changes.push(`加 1 件後購物車 ${previous.cart.itemCount} 件 → ${current.cart.itemCount} 件（自動加入的東西變了）`);
   }
   if (cartComparable && previous.cart && current.cart && previous.cart.totalPrice !== current.cart.totalPrice) {
-    changes.push(`购物车金额 ${money(previous.cart.totalPrice, previous.cart.currency)} → ${money(current.cart.totalPrice, current.cart.currency)}`);
+    changes.push(`購物車金額 ${money(previous.cart.totalPrice, previous.cart.currency)} → ${money(current.cart.totalPrice, current.cart.currency)}`);
   }
   if (!cartComparable) return changes;
   const hadRates = Array.isArray(previous.rates);
   const hasRates = Array.isArray(current.rates);
-  if (hadRates && !hasRates) changes.push(`运费查询从正常变成失败：${current.ratesError || current.error || '未知错误'}`);
-  if (!hadRates && hasRates) changes.push('运费查询从失败恢复正常');
+  if (hadRates && !hasRates) changes.push(`運費查詢從正常變成失敗：${current.ratesError || current.error || '未知錯誤'}`);
+  if (!hadRates && hasRates) changes.push('運費查詢從失敗恢復正常');
   if (hadRates && hasRates) {
     const before = new Map(previous.rates.map((rate) => [rate.name, rate]));
     const after = new Map(current.rates.map((rate) => [rate.name, rate]));
     const hadFree = previous.rates.some((rate) => rate.price === 0);
     const hasFree = current.rates.some((rate) => rate.price === 0);
-    if (hadFree && !hasFree) changes.push('免运费选项消失了');
-    if (!hadFree && hasFree) changes.push('新出现免运费选项');
+    if (hadFree && !hasFree) changes.push('免運費選項消失了');
+    if (!hadFree && hasFree) changes.push('新出現免運費選項');
     for (const [name, rate] of before) {
-      if (!after.has(name)) changes.push(`运费选项消失：${rateText(rate)}`);
-      else if (after.get(name).price !== rate.price) changes.push(`运费变价：${name} ${rate.price.toFixed(2)} → ${after.get(name).price.toFixed(2)}`);
+      if (!after.has(name)) changes.push(`運費選項消失：${rateText(rate)}`);
+      else if (after.get(name).price !== rate.price) changes.push(`運費變價：${name} ${rate.price.toFixed(2)} → ${after.get(name).price.toFixed(2)}`);
     }
-    for (const [name, rate] of after) if (!before.has(name)) changes.push(`新运费选项：${rateText(rate)}`);
-    if (previous.rates.length && !current.rates.length) changes.push('运费选项从有变成没有');
+    for (const [name, rate] of after) if (!before.has(name)) changes.push(`新運費選項：${rateText(rate)}`);
+    if (previous.rates.length && !current.rates.length) changes.push('運費選項從有變成沒有');
   }
   return changes;
 }
@@ -371,22 +371,22 @@ export function diffProbe(previous, current) {
    caught the result: a conclusion reading "free shipping was switched off"
    above a store line reading "the robot found no store problem". */
 function investigationOutcome(results) {
-  if (!results.length) return { store: STORE.unknown, text: '没能锁定商品：GA4 的页面标题对不上商品目录，探测没跑起来。请自己打开正在跑的广告落地页看一眼加购到结账。' };
+  if (!results.length) return { store: STORE.unknown, text: '沒能鎖定商品：GA4 的頁面標題對不上商品目錄，探測沒跑起來。請自己打開正在跑的廣告落地頁看一眼加購到結帳。' };
   const usable = results.filter((entry) => !entry.probe.rateLimited);
   const throttled = results.filter((entry) => entry.probe.rateLimited);
-  if (!usable.length) return { store: STORE.unknown, text: `探测被 Shopify 限流（HTTP 429），${throttled.map((entry) => entry.handle).join('、')} 都没测到。被限流的是监控自己，不代表店铺有问题；请自己打开广告落地页走一次加购到结账。` };
-  const throttledNote = throttled.length ? `（${throttled.map((entry) => entry.handle).join('、')} 被限流没测到）` : '';
+  if (!usable.length) return { store: STORE.unknown, text: `探測被 Shopify 限流（HTTP 429），${throttled.map((entry) => entry.handle).join('、')} 都沒測到。被限流的是監控自己，不代表店鋪有問題。請自己打開廣告落地頁走一次加購到結帳。` };
+  const throttledNote = throttled.length ? `（${throttled.map((entry) => entry.handle).join('、')} 被限流沒測到）` : '';
   const failing = usable.filter((entry) => entry.probe.add?.error || entry.probe.error);
-  if (failing.length) return { store: STORE.maybe, text: `最可能：加购本身失败（${failing.map((entry) => `${entry.handle}: ${entry.probe.add?.error || entry.probe.error}`).join('；')}）。先查商品是否下架/售罄。${throttledNote}` };
+  if (failing.length) return { store: STORE.maybe, text: `最可能：加購本身失敗（${failing.map((entry) => `${entry.handle}: ${entry.probe.add?.error || entry.probe.error}`).join('。')}）。先查商品是否下架/售罄。${throttledNote}` };
   const noRates = usable.filter((entry) => !Array.isArray(entry.probe.rates) || entry.probe.rates.length === 0);
-  if (noRates.length) return { store: STORE.maybe, text: `最可能：结账拿不到运费方案（${noRates.map((entry) => `${entry.handle}: ${entry.probe.ratesError || '没有任何选项'}`).join('；')}）。先查 Shopify 后台 Settings → Shipping and delivery 的方案与商品所属 profile。${throttledNote}` };
-  const freeGone = usable.filter((entry) => entry.changes.some((change) => change.includes('免运费选项消失')));
-  if (freeGone.length) return { store: STORE.maybe, text: `最可能：免运费方案被关掉或改了条件（${freeGone.map((entry) => entry.handle).join('、')}）。这正是 2026-09-15 那次的模式。${throttledNote}` };
-  const edited = usable.filter((entry) => entry.changes.some((change) => change.includes('被修改过')));
-  if (edited.length) return { store: STORE.maybe, text: `商品在快照之后被后台修改过（${edited.map((entry) => entry.handle).join('、')}），先看那次修改改了什么（价格、库存、运费 profile、赠品规则）。${throttledNote}` };
+  if (noRates.length) return { store: STORE.maybe, text: `最可能：結帳拿不到運費方案（${noRates.map((entry) => `${entry.handle}: ${entry.probe.ratesError || '沒有任何選項'}`).join('。')}）。先查 Shopify 後台 Settings → Shipping and delivery 的方案與商品所屬 profile。${throttledNote}` };
+  const freeGone = usable.filter((entry) => entry.changes.some((change) => change.includes('免運費選項消失')));
+  if (freeGone.length) return { store: STORE.maybe, text: `最可能：免運費方案被關掉或改了條件（${freeGone.map((entry) => entry.handle).join('、')}）。這正是 2026-09-15 那次的模式。${throttledNote}` };
+  const edited = usable.filter((entry) => entry.changes.some((change) => change.includes('被修改過')));
+  if (edited.length) return { store: STORE.maybe, text: `商品在快照之後被後台修改過（${edited.map((entry) => entry.handle).join('、')}），先看那次修改改了什么（價格、庫存、運費 profile、贈品規則）。${throttledNote}` };
   const changed = usable.filter((entry) => entry.changes.length);
-  if (changed.length) return { store: '店铺能买，但有变化', text: `探测到变化（${changed.map((entry) => entry.handle).join('、')}），见下面各条；加购和运费本身仍可用。${throttledNote}` };
-  return { store: '机器人没发现店铺问题', text: `探测没发现异常：加购、购物车、运费方案都正常。原因可能在结账页本身（付款方式、折扣码、地址校验）或流量端（广告落地页、GA4 采集），本探测覆盖不到这些。${throttledNote}` };
+  if (changed.length) return { store: '店鋪能買，但有變化', text: `探測到變化（${changed.map((entry) => entry.handle).join('、')}），見下面各條。加購和運費本身仍可用。${throttledNote}` };
+  return { store: '機器人沒發現店鋪問題', text: `探測沒發現異常：加購、購物車、運費方案都正常。原因可能在結帳頁本身（付款方式、折扣碼、地址校驗）或流量端（廣告落地頁、GA4 采集），本探測覆蓋不到這些。${throttledNote}` };
 }
 
 export function verdict(results) {
@@ -398,37 +398,37 @@ export function verdict(results) {
    of it meant. The detail is all still there, underneath. */
 export function investigationAlert({ ruleLabel, address, results, unmatched = [], snapshotTakenAt = null, siteLabel = '', nowMs = Date.now() }) {
   const lines = [
-    `结论：${verdict(results)}`,
-    `怎么查的：GA4 最近 30 分钟加购最多的商品页，各加 1 件试走到运费（邮编 ${address?.zip || '?'}，不进结账）`,
+    `結論：${verdict(results)}`,
+    `怎么查的：GA4 最近 30 分鐘加購最多的商品頁，各加 1 件試走到運費（郵編 ${address?.zip || '?'}，不進結帳）`,
   ];
   if (!results.length) {
-    lines.push(unmatched.length ? `GA4 的页面标题对不上任何商品：${unmatched.slice(0, 3).join(' | ')}` : 'GA4 最近 30 分钟没有回报任何加购页面');
+    lines.push(unmatched.length ? `GA4 的頁面標題對不上任何商品：${unmatched.slice(0, 3).join(' | ')}` : 'GA4 最近 30 分鐘沒有回報任何加購頁面');
   }
   results.forEach((entry, index) => {
     const { probe, changes } = entry;
-    lines.push(`${index + 1}. ${entry.title || entry.handle}  /products/${entry.handle}${entry.count ? `（加购 ${entry.count}）` : ''}`);
-    if (probe.rateLimited) lines.push('   🚫 被 Shopify 限流（429），这个商品没测到；限流的是监控自己，不是店铺');
-    else if (probe.add?.error) lines.push(`   ❌ 加购失败：${probe.add.error}`);
-    else if (probe.error && !probe.cart) lines.push(`   ❌ 探测失败：${probe.error}`);
+    lines.push(`${index + 1}. ${entry.title || entry.handle}  /products/${entry.handle}${entry.count ? `（加購 ${entry.count}）` : ''}`);
+    if (probe.rateLimited) lines.push('   🚫 被 Shopify 限流（429），這個商品沒測到。限流的是監控自己，不是店鋪');
+    else if (probe.add?.error) lines.push(`   ❌ 加購失敗：${probe.add.error}`);
+    else if (probe.error && !probe.cart) lines.push(`   ❌ 探測失敗：${probe.error}`);
     if (probe.cart) {
       const extra = probe.cart.itemCount - 1;
-      lines.push(`   加 1 件 → 购物车 ${probe.cart.itemCount} 件 ${money(probe.cart.totalPrice, probe.cart.currency)}${extra > 0 ? `（自动加入 +${extra}）` : ''}`);
+      lines.push(`   加 1 件 → 購物車 ${probe.cart.itemCount} 件 ${money(probe.cart.totalPrice, probe.cart.currency)}${extra > 0 ? `（自動加入 +${extra}）` : ''}`);
     }
     if (Array.isArray(probe.rates)) {
-      lines.push(probe.rates.length ? `   运费：${probe.rates.map(rateText).join(' · ')}` : '   ❌ 运费：没有任何选项');
+      lines.push(probe.rates.length ? `   運費：${probe.rates.map(rateText).join(' · ')}` : '   ❌ 運費：沒有任何選項');
     } else if (probe.cart) {
-      lines.push(`   ❌ 运费查询失败：${probe.ratesError || probe.error || `HTTP ${probe.ratesStatus}`}`);
+      lines.push(`   ❌ 運費查詢失敗：${probe.ratesError || probe.error || `HTTP ${probe.ratesStatus}`}`);
     }
-    if (!snapshotTakenAt) lines.push('   （还没有快照可比）');
-    else if (!entry.hadSnapshot) lines.push(`   （快照 ${snapshotTakenAt.slice(0, 16)} 没有这个商品）`);
-    else if (!changes.length) lines.push(`   与快照（${snapshotTakenAt.slice(0, 16)}）相比无变化`);
+    if (!snapshotTakenAt) lines.push('   （還沒有快照可比）');
+    else if (!entry.hadSnapshot) lines.push(`   （快照 ${snapshotTakenAt.slice(0, 16)} 沒有這個商品）`);
+    else if (!changes.length) lines.push(`   與快照（${snapshotTakenAt.slice(0, 16)}）相比無變化`);
     else changes.forEach((change) => lines.push(`   ⚠ ${change}`));
   });
-  if (results.length && unmatched.length) lines.push(`对不上商品的页面：${unmatched.slice(0, 3).join(' | ')}`);
-  lines.push('修复由人来做；这条只是线索。');
+  if (results.length && unmatched.length) lines.push(`對不上商品的頁面：${unmatched.slice(0, 3).join(' | ')}`);
+  lines.push('修復由人來做。這條只是線索。');
   return buildAlert({
     level: 'followup',
-    title: `排查结果：${ruleLabel || '业务指标异常'}`,
+    title: `排查結果：${ruleLabel || '業務指標異常'}`,
     site: siteLabel,
     store: investigationOutcome(results).store,
     lines,

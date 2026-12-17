@@ -1,3 +1,5 @@
+import { checkDelivery } from '../delivery-health.mjs';
+import { sendChecked } from '../telegram-transport.mjs';
 import { MONITOR_SITES } from '../site-catalog.generated.mjs';
 import { runSchedulerTick } from './scheduler.mjs';
 import { coreShoppingLedger, runCoreShoppingTick } from './core-shopping.mjs';
@@ -8,10 +10,10 @@ import { buildAlert } from '../alert-format.mjs';
 export function postDeployFailureAlert(site, deliveryId, error, nowMs = Date.now()) {
   return buildAlert({
     level: 'watch',
-    title: '主题更新后的自动检查没能启动',
+    title: '主題更新後的自動檢查沒能啟動',
     site: site?.label || '',
-    store: '这次更新没被检查',
-    lines: ['刚才的主题更新没有自动跑购物流程测试。有空用手机打开网站，试一次加入购物车，确认更新没把东西弄坏。'],
+    store: '這次更新沒被檢查',
+    lines: ['剛才的主題更新沒有自動跑購物流程測試。有空用手機打開網站，試一次加入購物車，確認更新沒把東西弄壞。'],
     atMs: nowMs,
     details: [`post-deploy dispatch failed · delivery ${deliveryId}`, String(error?.message || error)],
   });
@@ -22,9 +24,9 @@ export function postDeployFailureAlert(site, deliveryId, error, nowMs = Date.now
 export function tickFailureAlert(error, nowMs = Date.now()) {
   return buildAlert({
     level: 'ignore',
-    title: '监控排程这一轮出错了',
-    store: '店铺不受影响',
-    lines: ['5 分钟后会自动重试。如果一直失败，会以「部分监控暂时停了」另外通知你。'],
+    title: '監控排程這一輪出錯了',
+    store: '店鋪不受影響',
+    lines: ['5 分鐘後會自動重試。如果一直失敗，會以「部分監控暫時停了」另外通知你。'],
     atMs: nowMs,
     details: [`scheduler tick failed: ${String(error?.message || error)}`],
   });
@@ -199,16 +201,7 @@ async function dispatchLayer2(env, push, deliveryId) {
 
 async function sendTelegram(env, alert) {
   if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_CHAT_ID) return;
-  await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      chat_id: env.TELEGRAM_CHAT_ID,
-      text: String(alert.text).slice(0, 3900),
-      disable_web_page_preview: true,
-      disable_notification: Boolean(alert.silent),
-    }),
-  });
+  return sendChecked(env,alert.text,alert.silent);
 }
 
 async function notifyFailure(env, site, deliveryId, error) {
@@ -241,6 +234,9 @@ async function fetchMonitorHealth(env) {
 }
 
 async function scheduledTick(env, scheduledTime, ctx) {
+  if (env.CORE_DB && env.SCHEDULER_ENABLED === 'true' && env.SCHEDULER_DRY_RUN !== 'true') {
+    ctx.waitUntil(checkDelivery(env,Date.now()).catch(()=>console.error('delivery_health_check_failed')));
+  }
   let tokenPromise;
   const withToken = () => tokenPromise ??= installationToken(env);
   if (env.CORE_SHOPPING_DISPATCH_ENABLED === 'true') {
@@ -268,7 +264,10 @@ async function scheduledTick(env, scheduledTime, ctx) {
     dispatch: async (workflow, inputs) => dispatchWorkflow(env, await withToken(), workflow, inputs),
     kvGet: (key) => env.DELIVERIES.get(key),
     kvPut: (key, value, options) => env.DELIVERIES.put(key, value, options),
-    notify: (error) => sendTelegram(env, tickFailureAlert(error)),
+    // A single scheduler error stays in the run log. Missing monitor
+    // heartbeats are grouped by the primary Worker, with independent
+    // delivery coverage above.
+    notify: (error) => console.error(JSON.stringify({event:'scheduler_failure',reason:error.name})),
   });
 }
 

@@ -1,10 +1,11 @@
 // Shadow only. Never pass a Telegram binding, URL, cart, customer or order ID
 // into the policy. Preview writes are isolated from all live sender state.
+import { humanCheckoutHours } from '../shopify-completion.mjs';
 import { assessSlot, calendar, day, half, iso, measured, minute, prefix, readPlans } from '../core-calendar.mjs';
 import { HEARTBEAT_LIMITS, siteById } from './config.mjs';
 import { REVIEW_PREFIX } from './checkout-review.mjs';
 import { getState } from './db.mjs';
-import { signals, decisions, includeHome } from './phase4-policy.mjs';
+import { flowFresh, signals, decisions, includeHome } from './phase4-policy.mjs';
 import { dailyReport } from './phase4-report.mjs';
 
 const MY = 'apgo-my:';
@@ -71,7 +72,39 @@ export function flowCoverage(rows, start, now) {
   return result;
 }
 
-async function totals(db, start, now) {
+// Use a single paired Flow delivery. Never add overlapping 48-hour reports.
+export function humanDay(all, human, shopify, start, now) {
+  const h = 2*half;
+  if (shopify?.basis !== 'human' || !flowFresh(shopify,now)
+    || all?.scheduledAt !== shopify.scheduledAt || !Array.isArray(all?.hours)
+    || ![all,human].every(r=>Array.isArray(r?.hours) && r.hours.every(Boolean)
+      && Date.parse(r.receivedAt)<=now && Date.parse(r.receivedAt)>=Date.parse(r.scheduledAt)-minute)
+    || shopify.end !== Math.floor(Date.parse(shopify.scheduledAt)/h)*h) return null;
+  const pair = humanCheckoutHours(all,human);
+  const rows = pair?.hours.filter(r=>r.t>=start && r.t<shopify.end);
+  if (!rows?.length || rows.length*h!==shopify.end-start
+    || rows.some((r,i)=>r.t!==start+i*h)) return null;
+  const starts = rows.reduce((n,r)=>n+r.starts,0);
+  const completed = rows.reduce((n,r)=>n+r.completed,0);
+  return {starts,completed,end:shopify.end};
+}
+
+async function dailyExtras(db, start, now, shopify) {
+  const date = keyDay(start-day).replaceAll('-','');
+  const slot = Math.floor(Date.parse(shopify?.scheduledAt)/half)*half;
+  const pair = Number.isFinite(slot) && shopify?.basis==='human'
+    ? await Promise.all(['hours','human'].map(k=>getState(db,MY+'shopify:checkout-'+k+':'+iso(slot)))) : [];
+  const gaDaily = await getState(db,MY+'ga4:daily:confirmed:'+date);
+  // Include late evening errors after yesterday's report in today's edition.
+  const browser = await db.prepare(
+    "SELECT COUNT(DISTINCT json_extract(j.value,'$.signature')) AS n FROM alert_log a, json_each(a.detail,'$.rows') j "+
+    "WHERE a.layer='apgo-my:layer3' AND a.kind='browser-summary' AND a.created_at >= datetime(?1,'unixepoch') AND a.created_at < datetime(?2,'unixepoch')"
+  ).bind((start-4*half)/1000,(start+44*half)/1000).first();
+  return {humanToday:humanDay(pair[0],pair[1],shopify,start,now),browserCount:browser?.n,
+    gaDaily:gaDaily?.targetDate===date && gaDaily.stage==='confirm' ? gaDaily : null};
+}
+
+async function totals(db, start, now, shopify) {
   const [orders, probes, reports] = await Promise.all([
     select(db, `SELECT count(*) AS total, min(json_extract(e.value,'$.at')) AS earliest,
       max(json_extract(e.value,'$.at')) AS latest,
@@ -89,6 +122,7 @@ async function totals(db, start, now) {
       ['hours','human'].flatMap(kind => [start,now].map(t => MY+'shopify:checkout-'+kind+':'+iso(t)))),
   ]);
   return {
+    ...await dailyExtras(db,start,now,shopify).catch(()=>({extrasMissing:true})),
     ordersToday: orders[0]?.n ?? null, earliest: orders[0]?.earliest, latest: orders[0]?.latest,
     probes: (includeHome ? ['homepage','cart-api'] : ['cart-api']).map(k => ({
       name: k === 'cart-api' ? '購物車' : '首頁', ...probes.find(p => p.target === MY+k),
@@ -104,6 +138,7 @@ export async function snapshot(db, now, daily = false) {
     cart: 'uptime:apgo-my:cart-api', health: MY+'core-shopping:health',
     shopify: MY+'shopify:checkout-completion', watch: MY+'probe:watch', blind: MY+'heartbeat-blind-preview',
     orderLast: MY+'orders:last', verification: MY+'orders:verification', orders: MY+'orders:alert',
+    empty: MY+'ga4:realtime:empty',
     ga: MY+'ga4:realtime:checkout_completion_drop', recent: MY+'ga4:realtime:commerce',
     review: REVIEW_PREFIX + iso(Math.floor((now - 5 * minute) / half) * half),
     ...(daily ? { watchLog: MY+'probe:watch:log' } : {}),
@@ -123,7 +158,7 @@ export async function snapshot(db, now, daily = false) {
     else if (beat.status !== 'ok') failedLayers.push(labels[layer]);
   }
   const core = await coreReadings(db,data.health,start,now,daily);
-  const extra = daily ? await totals(db,start,now) : {};
+  const extra = daily ? await totals(db,start,now,data.shopify) : {};
   // A disappeared or stale source must not silently close a data incident.
   if (!data.shopify) missingLayers.push('Shopify Flow');
   return {

@@ -116,6 +116,7 @@ test('repeated synthetic rate limits are not reported as storefront failures', (
   };
   const { aggregate, output } = runAggregate(result);
   assert.equal(aggregate.status, 'failed');
+  assert.equal(aggregate.notify, false);
   assert.match(output, /alert_title=APGO Layer 2 synthetic traffic was rate limited/);
 });
 

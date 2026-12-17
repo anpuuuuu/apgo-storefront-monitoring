@@ -72,7 +72,7 @@ function fixture(t, lag = 6) {
     }
     if (url === 'https://api.telegram.org/bottest/sendMessage') {
       out.messages.push(body.text);
-      return Response.json({ ok: true });
+      return Response.json({ ok: true, result:{message_id:out.messages.length} });
     }
     assert.fail('unexpected external request');
   });
@@ -189,7 +189,7 @@ test('the sixth unresolved empty slot is one quality incident even if the newest
   await f.run();
   assert.deepEqual(f.outputs.at(-1).batch.retry, [stamp(latest)]);
   assert.equal(f.messages.length, 1);
-  assert.match(f.messages[0], /GA4 报表连续 6 个时段/);
+  assert.match(f.messages[0], /GA4 報表連續 6 個時段/);
   await f.run();
   assert.equal(f.messages.length, 1);
   assert.equal(f.state[key('empty')].consecutive, 7);

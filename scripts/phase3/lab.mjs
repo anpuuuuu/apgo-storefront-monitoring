@@ -79,7 +79,7 @@ export async function withLab(callback) {
         const body = json();
         assert.equal(body.chat_id, 'test');
         lab.messages.push({ min: lab.minute, silent: body.disable_notification, title: body.text.split('\n')[0] });
-        return Response.json({ ok: true });
+        return Response.json({ ok: true, result:{message_id:lab.messages.length} });
       }
       if (origin === 'https://api.cloudflare.com' && pathname.startsWith('/client/v4/accounts/test/d1/')) {
         const { sql, params } = json();

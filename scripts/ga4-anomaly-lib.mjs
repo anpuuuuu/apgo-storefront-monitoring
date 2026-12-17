@@ -275,7 +275,7 @@ export function nextRuleState(previous, abnormal, nowMs, settings, window = null
     consecutive,
     active,
     status: abnormal == null || (active && historical) ? 'unknown' : abnormal ? 'abnormal' : 'normal',
-    // When the abnormal streak began, for "已持续 X" in alerts and recovery.
+    // When the abnormal streak began, for "已持續 X" in alerts and recovery.
     abnormalSince: active ? prior.abnormalSince || prior.firstAlertedAt
       : abnormal ? (restarted ? new Date(nowMs).toISOString() : prior.abnormalSince) : null,
     checkedAt: new Date(nowMs).toISOString(),
@@ -312,7 +312,7 @@ export function durationText(fromIso, nowMs) {
   const minutes = Math.max(0, Math.round((nowMs - fromMs) / 60_000));
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
-  return hours ? `${hours} 小时${rest ? ` ${rest} 分钟` : ''}` : `${rest} 分钟`;
+  return hours ? `${hours} 小時${rest ? ` ${rest} 分鐘` : ''}` : `${rest} 分鐘`;
 }
 
 /* Top screens for one event from a realtime report with dimensions
@@ -482,7 +482,7 @@ export function nextEmptyState(previous, window) {
 export function watchVerdictLine(log, window, { nowMs = Date.now(), maxAgeMinutes = 45, padMinutes = 20 } = {}) {
   const entries = (Array.isArray(log?.entries) ? log.entries : [])
     .filter((row) => Number.isFinite(Number(row?.at)));
-  if (!entries.length) return '🤖 结账探测：没有记录（探测可能还没开始跑）';
+  if (!entries.length) return '🤖 結帳探測：沒有記錄（探測可能還沒開始跑）';
 
   /* Padded by one probe interval each side. The probe runs every 20 minutes
      against a 30-minute window, so strict containment usually finds a single
@@ -496,79 +496,79 @@ export function watchVerdictLine(log, window, { nowMs = Date.now(), maxAgeMinute
   if (covering.length) {
     const broken = covering.filter((row) => row.status === 'broken' || row.status === 'degraded').length;
     const measured = covering.filter((row) => row.status !== 'unmeasured').length;
-    if (!measured) return `🤖 结账探测：覆盖该时段跑了 ${covering.length} 次，但都没测准（限流或超时），说明不了什么`;
+    if (!measured) return `🤖 結帳探測：覆蓋該時段跑了 ${covering.length} 次，但都沒測準（限流或超時），說明不了什么`;
     if (!broken) {
-      const how = measured === 1 ? '一次，成功加购并拿到运费' : `${measured} 次，全部成功加购并拿到运费`;
-      return `🤖 结账探测：覆盖该时段跑了 ${how}。未测试付款，请核对同期订单和 GA4 埋点`;
+      const how = measured === 1 ? '一次，成功加購並拿到運費' : `${measured} 次，全部成功加購並拿到運費`;
+      return `🤖 結帳探測：覆蓋該時段跑了 ${how}。未測試付款，請核對同期訂單和 GA4 埋點`;
     }
-    return `🤖 结账探测：覆盖该时段 ${broken}/${measured} 次加购或运费检查未通过，请先检查对应环节`;
+    return `🤖 結帳探測：覆蓋該時段 ${broken}/${measured} 次加購或運費檢查未通過，請先檢查對應環節`;
   }
 
   // No probe landed inside the slot. Say so, and offer the nearest one with
   // its age attached rather than letting it pose as evidence about the window.
   const latest = entries.reduce((best, row) => (Number(row.at) > Number(best.at) ? row : best), entries[0]);
   const ageMinutes = Math.round((nowMs - Number(latest.at)) / 60_000);
-  if (ageMinutes > maxAgeMinutes) return `🤖 结账探测：最近一次是 ${ageMinutes} 分钟前，太旧，不作数`;
-  const word = latest.status === 'ok' ? '成功加购并拿到运费' : latest.status === 'unmeasured' ? '没测准' : '走不完结账';
-  return `🤖 结账探测：该时段前后没有记录；最近一次是 ${ageMinutes} 分钟前，${word}`;
+  if (ageMinutes > maxAgeMinutes) return `🤖 結帳探測：最近一次是 ${ageMinutes} 分鐘前，太舊，不作數`;
+  const word = latest.status === 'ok' ? '成功加購並拿到運費' : latest.status === 'unmeasured' ? '沒測準' : '走不完結帳';
+  return `🤖 結帳探測：該時段前後沒有記錄。最近一次是 ${ageMinutes} 分鐘前，${word}`;
 }
 
 /* ---------------------------------------------------------------------- *
    What each Layer 4 rule means, in the owner's words.
 
    On 2026-09-24 an alert read
-     当前: {"add_to_cart":0} / 平时同时段中位数: {"add_to_cart":12.5}
+     當前: {"add_to_cart":0} / 平時同時段中位數: {"add_to_cart":12.5}
    and on 10-06 the owner said he no longer understood the notifications.
    Each rule now says what happened, why it might matter, and what to do with
    his own hands, in that order. The numbers are still there, as sentences.
  * ---------------------------------------------------------------------- */
 
 const EVENT_WORDS = {
-  page_view: '浏览',
+  page_view: '瀏覽',
   view_item: '看商品',
-  add_to_cart: '加入购物车',
-  begin_checkout: '进入结账',
-  purchase: '购买',
-  checkout_to_purchase: '结账完成率',
-  estimated_abandonment: '估计弃单率',
+  add_to_cart: '加入購物車',
+  begin_checkout: '進入結帳',
+  purchase: '購買',
+  checkout_to_purchase: '結帳完成率',
+  estimated_abandonment: '估計棄單率',
 };
 const RATIO_KEYS = new Set(['checkout_to_purchase', 'estimated_abandonment']);
 
 export const RULE_COPY = {
   add_to_cart_zero: {
-    level: 'act',
-    store: '店铺可能有问题',
-    title: '加入购物车突然没了',
-    meaning: '这半小时没有任何人加入购物车，平时这个时段是有的。可能是加购按钮坏了，也可能只是 GA4 没记录到。',
-    advice: '请用手机打开正在投广告的商品页，试一次加入购物车；也看看主题或 app 最近有没有更新。',
+    level: 'watch',
+    store: '店鋪可能有問題',
+    title: 'GA4 未記錄到加購',
+    meaning: '這半小時的加購事件為零，平時這個時段有紀錄。可能是加購按鈕壞了，也可能只是 GA4 沒記錄到。',
+    advice: '請用手機打開正在投廣告的商品頁，試一次加入購物車。也看看主題或 app 最近有沒有更新。',
   },
   begin_checkout_zero: {
-    level: 'act',
-    store: '店铺可能有问题',
-    title: '有人加购，但没人进结账',
-    meaning: '顾客在加入购物车，可是这半小时没有任何人进入结账页。9/15 免运费被误关时就是这个样子。',
-    advice: '请用手机走一遍「加入购物车 → 结账」，看卡在哪一步；先查运费（免运费）、折扣、库存和结账设置最近有没有改。',
+    level: 'watch',
+    store: '店鋪可能有問題',
+    title: 'GA4 記錄到加購，未記錄到進入結帳',
+    meaning: '這半小時的結帳事件為零，請交叉核對 Shopify 訂單。',
+    advice: '請用手機走一遍「加入購物車 → 結帳」，看卡在哪一步。先查運費（免運費）、折扣、庫存和結帳設定最近有沒有改。',
   },
   checkout_completion_drop: {
-    level: 'act',
-    store: '店铺可能有问题',
-    title: 'GA4 结账完成率明显下降',
-    meaning: 'GA4 记录的购买次数与开始结账次数之比明显下降。请核对实际成交和追踪是否正常。',
-    advice: '请看 Shopify 后台的弃单（abandoned checkouts），并检查付款方式、折扣、地址验证和库存。',
+    level: 'watch',
+    store: '店鋪可能有問題',
+    title: 'GA4 結帳完成率明顯下降',
+    meaning: 'GA4 記錄的購買次數與開始結帳次數之比明顯下降。請核對實際成交和追蹤是否正常。',
+    advice: '請看 Shopify 後台的棄單（abandoned checkouts），並檢查付款方式、折扣、地址驗證和庫存。',
   },
   ga4_collection_zero: {
     level: 'watch',
-    store: '店铺多半正常',
+    store: '店鋪多半正常',
     title: 'GA4 收不到任何流量',
-    meaning: '网站是好的，但 GA4 这半小时一次浏览都没记录到。生意不一定受影响，但广告会因为缺数据而越投越差。',
-    advice: '请检查 GA4 / Web Pixel 设置，以及主题或 app 最近有没有更新。',
+    meaning: 'GA4 這半小時未記錄到瀏覽。請先核對其他流量和訂單來源。',
+    advice: '請檢查 GA4 / Web Pixel 設定，以及主題或 app 最近有沒有更新。',
   },
   purchase_tracking_gap: {
     level: 'watch',
-    store: '店铺正常',
-    title: '有订单，但 GA4 没记到购买',
-    meaning: '连续多个时段有网店订单建立，GA4 却没有记到购买。请核对追踪和实际成交。',
-    advice: '请检查 Web Pixel / GA4 的结账事件设置。',
+    store: '店鋪正常',
+    title: '有訂單，但 GA4 沒記到購買',
+    meaning: '連續多個時段有網店訂單建立，GA4 卻沒有記到購買。請核對追蹤和實際成交。',
+    advice: '請檢查 Web Pixel / GA4 的結帳事件設定。',
   },
 };
 
@@ -578,7 +578,7 @@ function figure(key, value) {
   return RATIO_KEYS.has(key) ? `${Math.round(number * 100)}%` : `${Math.round(number * 10) / 10}`;
 }
 
-/* "加入购物车 0 次（平时这个时段约 12.5 次）" from the rule's own detail. */
+/* "加入購物車 0 次（平時這個時段約 12.5 次）" from the rule's own detail. */
 export function describeCounts(current = {}, baseline = {}) {
   return Object.keys(current || {})
     .filter((key) => EVENT_WORDS[key])
@@ -586,26 +586,26 @@ export function describeCounts(current = {}, baseline = {}) {
       const now = figure(key, current[key]);
       const usual = baseline && key in baseline ? figure(key, baseline[key]) : '';
       const unit = RATIO_KEYS.has(key) ? '' : ' 次';
-      return `${EVENT_WORDS[key]} ${now}${unit}${usual ? `（平时这个时段约 ${usual}${unit}）` : ''}`;
+      return `${EVENT_WORDS[key]} ${now}${unit}${usual ? `（平時這個時段約 ${usual}${unit}）` : ''}`;
     })
-    .join('；');
+    .join('。');
 }
 
 function windowSentence(window, nowMs) {
   if (!window?.startStamp) return '';
   const clock = (stamp) => `${stamp.slice(8, 10)}:${stamp.slice(10, 12)}`;
   const ago = duration(Math.max(0, nowMs - window.endMs));
-  return `看的是 ${clock(window.startStamp)}–${clock(window.endStamp)} 这段时间，也就是 ${ago}前（GA4 报表要等这段补齐才读，所以总是晚一段）。`;
+  return `看的是 ${clock(window.startStamp)}–${clock(window.endStamp)} 這段時間，也就是 ${ago}前（GA4 報表要等這段補齊才讀，所以總是晚一段）。`;
 }
 
 export function businessAlert({ rule, site = '', alertCount = 1, abnormalSince = null, nowMs = Date.now(), window = null, detail = {}, screensLine = '', probeLine = '', runUrl = '' }) {
-  const copy = RULE_COPY[rule] || { level: 'watch', store: '店铺状况暂时看不到', title: rule, meaning: '', advice: '' };
+  const copy = RULE_COPY[rule] || { level: 'watch', store: '店鋪狀況暫時看不到', title: rule, meaning: '', advice: '' };
   const ongoing = alertCount > 1;
   const sinceMs = Date.parse(abnormalSince || '');
   const lasted = Number.isFinite(sinceMs) ? duration(nowMs - sinceMs) : '';
   return buildAlert({
     level: copy.level,
-    title: ongoing ? `仍在持续：${copy.title}（第 ${alertCount} 次提醒${lasted ? `，已 ${lasted}` : ''}）` : copy.title,
+    title: ongoing ? `仍在持續：${copy.title}（第 ${alertCount} 次提醒${lasted ? `，已 ${lasted}` : ''}）` : copy.title,
     site,
     store: copy.store,
     lines: [
@@ -626,12 +626,12 @@ export function businessRecoveryAlert({ rule, site = '', window = null, lastedMs
   const copy = RULE_COPY[rule] || { title: rule };
   return buildAlert({
     level: 'ok',
-    title: `恢复了：${copy.title}`,
+    title: `恢復了：${copy.title}`,
     site,
-    store: rule === 'checkout_completion_drop' ? 'GA4 结账完成率已回升' : '店铺正常',
+    store: rule === 'checkout_completion_drop' ? 'GA4 結帳完成率已回升' : '店鋪正常',
     lines: [
       windowSentence(window, nowMs),
-      Number.isFinite(lastedMs) && lastedMs > 0 ? `持续了 ${duration(lastedMs)}。` : '',
+      Number.isFinite(lastedMs) && lastedMs > 0 ? `持續了 ${duration(lastedMs)}。` : '',
       describeCounts(detail.current, detail.baseline),
     ],
     atMs: nowMs,
@@ -652,17 +652,17 @@ export function emptyWindowAlert({ site = '', consecutive, window = null, baseli
   const live = realtimePageView === null || realtimePageView === undefined ? null : Number(realtimePageView);
   const tagGone = live === 0;
   const explanation = live === null
-    ? '通常是 Google 那边处理积压，等等就会补上。规则在数据回来之前不做判断。'
+    ? '通常是 Google 那邊處理積壓，等等就會補上。規則在資料回來之前不做判斷。'
     : tagGone
-      ? 'GA4 实时接口这半小时也是 0 次浏览，第 1 层却显示网站正常：多半是主题或 app 更新把 GA4 埋点拿掉了。埋点没了，业务规则就看不到加购和结账。'
-      : `GA4 实时接口这半小时有 ${live} 次浏览，所以埋点是好的，只是 Google 的报表还没处理到这一段。规则在数据回来之前不做判断。`;
+      ? 'GA4 實時接口這半小時也是 0 次瀏覽，第 1 層卻顯示網站正常：多半是主題或 app 更新把 GA4 埋點拿掉了。埋點沒了，業務規則就看不到加購和結帳。'
+      : `GA4 實時接口這半小時有 ${live} 次瀏覽，所以埋點是好的，只是 Google 的報表還沒處理到這一段。規則在資料回來之前不做判斷。`;
   return buildAlert({
     level: tagGone ? 'watch' : 'ignore',
-    title: tagGone ? 'GA4 收不到网站的数据' : `GA4 报表连续 ${consecutive} 个时段还没有数据`,
+    title: tagGone ? 'GA4 收不到網站的資料' : `GA4 報表連續 ${consecutive} 個時段還沒有資料`,
     site,
-    store: '店铺多半正常',
+    store: '店鋪多半正常',
     lines: [
-      `${seen ? `GA4 报表只回来 ${seen} 次浏览` : 'GA4 报表回来的数据全是 0'}（平时这个时段约 ${baselinePageView} 次）。店铺本身由第 1 层和结账探测在看，它们没有报警。`,
+      `${seen ? `GA4 報表只回來 ${seen} 次瀏覽` : 'GA4 報表回來的資料全是 0'}（平時這個時段約 ${baselinePageView} 次）。店鋪本身由第 1 層和結帳探測在看，它們沒有報警。`,
       explanation,
       windowSentence(window, nowMs),
     ],

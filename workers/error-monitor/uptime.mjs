@@ -8,32 +8,32 @@ import { STORE, buildAlert, duration, localTime } from '../alert-format.mjs';
 /* What a probe target is, in the owner's words. */
 export function targetName(id) {
   const kind = String(id || '').split(':').pop();
-  if (kind === 'homepage') return '首页';
-  if (kind === 'cart-api') return '购物车';
-  return String(id || '网站');
+  if (kind === 'homepage') return '首頁';
+  if (kind === 'cart-api') return '購物車';
+  return String(id || '網站');
 }
 
 /* The parts of the monitoring that run on GitHub, named the way the owner
    would. Layer 1 runs inside this Worker, so it never reports itself stale. */
 export const MONITOR_NAMES = {
-  layer2: '购物流程测试',
-  layer3: '网页错误收集',
-  layer4: '业务指标',
-  watch: '结账探测',
+  layer2: '購物流程測試',
+  layer3: '網頁錯誤收集',
+  layer4: '業務指標',
+  watch: '結帳探測',
 };
 const monitorNames = (layers) => layers.map((layer) => MONITOR_NAMES[layer] || layer).join('、');
 
 export function layer1DownAlert({ label, sample, failures, nowMs = Date.now() }) {
   const what = targetName(sample.id);
-  const customer = what === '购物车' ? '顾客现在很可能加不了购物车' : '顾客现在很可能打不开网站';
+  const customer = what === '購物車' ? '顧客現在很可能加不了購物車' : '顧客現在很可能打不開網站';
   return buildAlert({
     level: 'act',
-    title: `${what}打不开`,
+    title: `${what}打不開`,
     site: label,
     store: STORE.broken,
     lines: [
-      `${what}连续 ${failures} 次检查都失败（约 ${failures * 5} 分钟），${customer}。`,
-      '请用手机打开网站试一下；如果确实打不开，先看 Shopify 后台有没有异常通知。',
+      `${what}連續 ${failures} 次檢查都失敗（約 ${failures * 5} 分鐘），${customer}。`,
+      '請用手機打開網站試一下。如果確實打不開，先看 Shopify 後台有沒有異常通知。',
     ],
     atMs: nowMs,
     details: [`${sample.id}: ${sample.error || `HTTP ${sample.status}`}`, sample.url],
@@ -44,10 +44,10 @@ export function layer1RecoveryAlert({ label, sample, nowMs = Date.now() }) {
   const what = targetName(sample.id);
   return buildAlert({
     level: 'ok',
-    title: `${what}恢复了`,
+    title: `${what}恢復了`,
     site: label,
     store: STORE.fine,
-    lines: [`${what}又能正常打开了（${(Number(sample.latencyMs) / 1000).toFixed(1)} 秒）。`],
+    lines: [`${what}又能正常打開了（${(Number(sample.latencyMs) / 1000).toFixed(1)} 秒）。`],
     atMs: nowMs,
     details: [`${sample.id}: HTTP ${sample.status} · ${sample.latencyMs} ms`, sample.url],
   });
@@ -57,10 +57,10 @@ export function layer1SlowAlert({ label, sample, slowSamples, nowMs = Date.now()
   const what = targetName(sample.id);
   return buildAlert({
     level: 'watch',
-    title: `${what}变慢了`,
+    title: `${what}變慢了`,
     site: label,
-    store: '店铺能用，但很慢',
-    lines: [`${what}连续 ${slowSamples} 次要超过 5 秒才打开（最近一次 ${(Number(sample.latencyMs) / 1000).toFixed(1)} 秒），有些顾客可能等不及就走了。`],
+    store: '店鋪能用，但很慢',
+    lines: [`${what}連續 ${slowSamples} 次要超過 5 秒才打開（最近一次 ${(Number(sample.latencyMs) / 1000).toFixed(1)} 秒），有些顧客可能等不及就走了。`],
     atMs: nowMs,
     details: [`${sample.id}: ${sample.latencyMs} ms`, sample.url],
   });
@@ -104,12 +104,12 @@ export function blindAlert(event, { label, state, nowMs = Date.now(), details = 
   if (event === 'open') {
     return buildAlert({
       level: 'ignore',
-      title: '部分监控暂时停了',
+      title: '部分監控暫時停了',
       site: label,
-      store: '店铺仍有第 1 层看着',
+      store: '店鋪仍有第 1 層看著',
       lines: [
-        `${names}没有按时回报。请核对排程和最近一次执行结果。`,
-        '第 1 层仍在检查首页和购物车。结账是否正常还需单独确认。',
+        `${names}沒有按時回報。請核對排程和最近一次執行結果。`,
+        '請核對購物車最近一次檢查。結帳是否正常還需單獨確認。',
       ],
       atMs: nowMs,
       details,
@@ -118,11 +118,11 @@ export function blindAlert(event, { label, state, nowMs = Date.now(), details = 
   if (event === 'escalate') {
     return buildAlert({
       level: 'watch',
-      title: `部分监控已经停了 ${duration(nowMs - state.sinceMs)}`,
+      title: `部分監控已經停了 ${duration(nowMs - state.sinceMs)}`,
       site: label,
-      store: '店铺仍有第 1 层看着',
+      store: '店鋪仍有第 1 層看著',
       lines: [
-        `${names}从 ${since} 起一直没有回报。停这么久通常不是 GitHub 抖一下，而是需要有人去修，例如登录凭证过期。`,
+        `${names}從 ${since} 起一直沒有回報。停這么久通常不是 GitHub 抖一下，而是需要有人去修，例如登錄憑證過期。`,
       ],
       atMs: nowMs,
       details,
@@ -130,12 +130,12 @@ export function blindAlert(event, { label, state, nowMs = Date.now(), details = 
   }
   return buildAlert({
     level: 'ok',
-    title: '监控恢复了',
+    title: '監控恢復了',
     site: label,
-    store: '监控已重新回报',
+    store: '監控已重新回報',
     lines: [
-      `${names}恢复回报，停了 ${duration(nowMs - state.sinceMs)}（${since} 起）。`,
-      '这段时间未测到的购物步骤仍需核对。',
+      `${names}恢復回報，停了 ${duration(nowMs - state.sinceMs)}（${since} 起）。`,
+      '這段時間未測到的購物步驟仍需核對。',
     ],
     atMs: nowMs,
     details,
@@ -317,9 +317,9 @@ async function updateSiteState(env, site, siteSamples, now) {
       if (entries.length > 1) {
         const items = entries.map(c => targetName(c.sample.id)).join('和');
         alert = buildAlert({ level: complete ? 'ok' : 'act', site: label,
-          title: items + (complete ? '恢复了' : '打不开'), atMs: now,
-          store: complete ? '网站检查恢复' : STORE.broken,
-          lines: [complete ? '受影响的项目都已重新测到成功结果。' : '请用手机打开首页和购物车，并检查 Shopify 后台。'],
+          title: items + (complete ? '恢復了' : '打不開'), atMs: now,
+          store: complete ? '網站檢查恢復' : STORE.broken,
+          lines: [complete ? '受影響的項目都已重新測到成功結果。' : '請用手機打開首頁和購物車，並檢查 Shopify 後台。'],
           details: entries.map(c => c.sample.id + ' ' + (c.sample.skipped ? 'backoff' : 'HTTP ' + c.sample.status)),
         });
       } else {

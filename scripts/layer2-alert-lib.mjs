@@ -15,20 +15,20 @@
    heartbeat. */
 
 const DEVICE_WORDS = {
-  'android-chromium': '安卓手机',
+  'android-chromium': '安卓手機',
   'iphone-webkit': 'iPhone',
-  'desktop-chromium': '电脑',
-  'facebook-android': '安卓手机的 Facebook 内置浏览器',
-  'instagram-iphone': 'iPhone 的 Instagram 内置浏览器',
+  'desktop-chromium': '電腦',
+  'facebook-android': '安卓手機的 Facebook 內置瀏覽器',
+  'instagram-iphone': 'iPhone 的 Instagram 內置瀏覽器',
 };
 
 export function deviceWords(device) {
-  return DEVICE_WORDS[device] || device || '某台设备';
+  return DEVICE_WORDS[device] || device || '某臺設備';
 }
 
 function journeyLine(result) {
   const sessions = Number(result.advertising?.sessions || 0);
-  return `· ${deviceWords(result.device)}：${result.landingPath || '/'}${sessions ? `（广告落地页，3 天 ${sessions} 次访问）` : ''}`;
+  return `· ${deviceWords(result.device)}：${result.landingPath || '/'}${sessions ? `（廣告落地頁，3 天 ${sessions} 次訪問）` : ''}`;
 }
 
 function journeyDetail(result) {
@@ -44,12 +44,12 @@ export function layer2Alert({ cancelled = false, planningFailed = false, planErr
     const discovery = String(planError).includes('AD_DISCOVERY_FAILED');
     return {
       level: 'watch',
-      title: discovery ? '购物流程测试没法开始：读不到广告页面' : '购物流程测试没法开始',
+      title: discovery ? '購物流程測試沒法開始：讀不到廣告頁面' : '購物流程測試沒法開始',
       site,
-      store: '这次没测到',
+      store: '這次沒測到',
       lines: [discovery
-        ? '测试要先从 GA4 读出广告在投哪些页面，这一步失败了，所以今天没有测。店铺本身仍有第 1 层和结账探测看着。'
-        : '测试在准备阶段就出错了，所以今天没有测。店铺本身仍有第 1 层和结账探测看着。'],
+        ? '測試要先從 GA4 讀出廣告在投哪些頁面，這一步失敗了，所以今天沒有測。店鋪本身仍有第 1 層和結帳探測看著。'
+        : '測試在準備階段就出錯了，所以今天沒有測。店鋪本身仍有第 1 層和結帳探測看著。'],
       details: [planError],
     };
   }
@@ -60,10 +60,10 @@ export function layer2Alert({ cancelled = false, planningFailed = false, planErr
   if (!failed.length && missing.length) {
     return {
       level: 'watch',
-      title: '购物流程测试有部分没跑完',
+      title: '購物流程測試有部分沒跑完',
       site,
-      store: '这次没测完整',
-      lines: [`有 ${missing.length} 条测试没有回报结果，可能是测试机器中途出错。其余的测试都通过了。`],
+      store: '這次沒測完整',
+      lines: [`有 ${missing.length} 條測試沒有回報結果，可能是測試機器中途出錯。其余的測試都通過了。`],
       details: missing.slice(0, 6),
     };
   }
@@ -71,10 +71,10 @@ export function layer2Alert({ cancelled = false, planningFailed = false, planErr
   if (only('MONITOR_RATE_LIMIT')) {
     return {
       level: 'ignore',
-      title: '购物流程测试被 Shopify 限流了',
+      title: '購物流程測試被 Shopify 限流了',
       site,
-      store: '店铺多半正常',
-      lines: ['是 Shopify 在限制测试机器人，不是顾客买不了。明天会再测。'],
+      store: '店鋪多半正常',
+      lines: ['是 Shopify 在限制測試機器人，不是顧客買不了。明天會再測。'],
       details: failed.map(journeyDetail),
     };
   }
@@ -82,10 +82,10 @@ export function layer2Alert({ cancelled = false, planningFailed = false, planErr
   if (only('MONITOR_ACCESS_CHALLENGE')) {
     return {
       level: 'ignore',
-      title: '购物流程测试被网站防护挡住了',
+      title: '購物流程測試被網站防護擋住了',
       site,
-      store: '店铺多半正常',
-      lines: ['测试机器人被当成可疑流量挡了下来，一般顾客不受影响。明天会再测。'],
+      store: '店鋪多半正常',
+      lines: ['測試機器人被當成可疑流量擋了下來，一般顧客不受影響。明天會再測。'],
       details: failed.map(journeyDetail),
     };
   }
@@ -93,10 +93,10 @@ export function layer2Alert({ cancelled = false, planningFailed = false, planErr
   if (only('TEST_CONFIG_STALE')) {
     return {
       level: 'watch',
-      title: '购物流程测试的设置过期了',
+      title: '購物流程測試的設定過期了',
       site,
-      store: '店铺多半正常',
-      lines: ['测试要找的商品或按钮在网站上找不到了，通常是活动结束或页面改版。多半是测试要更新，不是店坏了。', ...failed.slice(0, 4).map(journeyLine)],
+      store: '店鋪多半正常',
+      lines: ['測試要找的商品或按鈕在網站上找不到了，通常是活動結束或頁面改版。多半是測試要更新，不是店壞了。', ...failed.slice(0, 4).map(journeyLine)],
       details: failed.map(journeyDetail),
     };
   }
@@ -106,16 +106,16 @@ export function layer2Alert({ cancelled = false, planningFailed = false, planErr
   return {
     level: 'watch',
     title: single
-      ? `${deviceWords(single.device)}上「${single.landingPath || '/'}」的购物测试没通过`
-      : `${failed.length} 条购物流程测试没通过`,
+      ? `${deviceWords(single.device)}上「${single.landingPath || '/'}」的購物測試沒通過`
+      : `${failed.length} 條購物流程測試沒通過`,
     site,
-    store: '店铺可能有问题',
+    store: '店鋪可能有問題',
     lines: [
-      '测试机器人在这些页面没走通购物流程，隔一分钟重试一次也一样：',
+      '測試機器人在這些頁面沒走通購物流程，隔一分鐘重試一次也一樣：',
       ...shown.map(journeyLine),
-      failed.length > shown.length ? `· 还有 ${failed.length - shown.length} 条，见技术细节` : '',
-      '请用手机打开上面的页面，自己试一次加入购物车。如果你能顺利加进去，多半是网站改版后测试没跟上，告诉我来修测试。',
-      missing.length ? `另有 ${missing.length} 条测试没有回报结果。` : '',
+      failed.length > shown.length ? `· 還有 ${failed.length - shown.length} 條，見技術細節` : '',
+      '請用手機打開上面的頁面，自己試一次加入購物車。如果你能順利加進去，多半是網站改版後測試沒跟上，告訴我來修測試。',
+      missing.length ? `另有 ${missing.length} 條測試沒有回報結果。` : '',
     ],
     details: failed.map(journeyDetail),
   };

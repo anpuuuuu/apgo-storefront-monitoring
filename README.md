@@ -22,9 +22,9 @@
 | 🔴 請立即檢查 | 按訊息中的失敗步驟重試。成交異常先查 Shopify 最新訂單及付款紀錄 |
 | 🟡 待核對 | 先排除報表延遲、漏跑、訂單推送中斷或金額暫時讀不到 |
 | 🟢 已恢復 | 已送達的事件在受影響項目都通過後，靜音通知一次 |
-| 22:00 靜音營運日報 | 看當日購物覆蓋、手機與購物車限流、運費、訂單、Flow 送達及最近兩個完整小時的真人完成率 |
+| 22:00 靜音營運日報 | 看購物與運費、訂單、今日累計及最近兩個完整小時的真人完成率、一般瀏覽器錯誤和昨日 GA4 異常 |
 
-正常的單輪檢查不發訊息。Phase 5 統一處理購物、運費、成交、監控資料與日報。同一事件合併，可由待核對升級一次。瀏覽器錯誤、廣告巡檢和其他專用通知沿用各自規則。詳見[正式通知交接](docs/PHASE4-PREVIEW.md#phase-5-部署與交接)。
+正常的單輪檢查不發訊息。Phase 5 統一處理購物、運費、成交、監控資料與日報。相同故障合併，購物步驟改變時另發更新。手機購物與 Shopify 結帳監控同時失去資料會升級。顧客購物車 5xx 仍即時通知。詳見[正式通知交接](docs/PHASE4-PREVIEW.md#phase-5-部署與交接)。
 
 ## Layer 1
 
@@ -85,7 +85,7 @@ V2 只保留每天 MYT 09:37 与每次 `main` 更新后的巡检；旧 Workflow 
 - 只发送清理后的 path，不发送 query、姓名、邮箱、地址或 cart token。
 - Worker 只接受 `config` 中明确登记并由 Worker 映射至 Site ID 的 Storefront Origin，限制 8KB、10 条/IP/分钟；IP 每日散列。
 - JS、Promise 与一般 Cart Error：10 分钟内至少 3 次且至少 2 个 Session 才进入告警；资源错误采用较高的 8 次、5 个 Session 门槛。
-- 每个 Cron 周期只发送一条 Digest，最多列出 6 个 Signature；其余证据继续保留在 D1，不再为每个失败资源各发一条 Telegram。
+- APGO MY 一般錯誤通過原有門檻後寫入 browser-summary，按簽名去重並併入 22:00 日報。顧客購物車 5xx 維持即時告警。
 - Digest 会列出同一 Signature 影响的所有页面（最多显示 3 个）、不同网络数量，以及 Facebook 内置浏览器、Android WebView、一般手机浏览器和桌面浏览器的 Session 分布，避免把跨页面问题误认为单一商品页故障。
 - 只有 Shopify Cart API 实际返回 HTTP 5xx 才会立即发送 Critical Cart Error。`Failed to fetch`、`Load failed` 与 status `0` 属于客户端网络/导航中断，必须达到多人门槛才告警。
 - `Failed to fetch` 代表顾客浏览器当次请求确实失败，但不能单独证明 Shopify 服务器故障；必须结合 Layer 1 Cart API、Layer 2 加购测试与不同网络数量判断。监控不会自动重试 Cart POST，避免服务器已收到第一次请求时造成重复加购。
@@ -154,7 +154,7 @@ APGO MY 已由 Worker 在 22:00 起處理當天日報。舊 `evening-summary` �
 - 偏离带规则 `add_to_cart_drop` / `begin_checkout_drop` **2026-09-21 退役**（observe 09-08，armed 09-11）。拿 35 天已结算数据回放：`add_to_cart_drop` 触发 3 次（20260902-1800、20260905-2000、20260907-1930），**每一次成交都在同时段中位数之上**，其中两次的下一格分别是 500% 和 600%——一分钱没丢；它还要求当前值 >0，所以「加购完全归零」这个最该报的情况它反而不报，而那本来就归 `add_to_cart_zero` 管。`begin_checkout_drop` 35 天**零触发**，连 9/15 免运费事故的两个窗口都没抓到。
 - 9/15 真事故的签名是**加购正常甚至偏高、进结账归零、成交归零**——人一直在加购，就是没人结账。这正是零检测规则在看的东西；偏离带规则一直在它周围量，从没量到它。阈值留在 `ga4.realtime.drop` 里没删，是为了让诊断能拿新数据重新定价，不必从头吵一遍。
 - `purchase_tracking_gap` 维持 observe。要求最近 20 分钟内检查过订单，且在 GA4 对应半小时内有明确标记为 web 的订单，同期购买中位数至少 1、实际购买事件为 0，连续三段才记录。订单推送缺少来源时无法据此判断追踪异常。
-- 每日漏斗的宽泛分段与 revenue 规则仍为 `observe`：9 月回放几乎每天都会留下候选，整套 armed 会制造日报噪音。只有 `checkout_to_purchase` 自 2026-10-03 单独 armed：前一天 `begin_checkout ≥10`、**这个分段平时（同星期中位数）也 ≥10**、结账到购买率低于同星期基线的 50%、**而且 purchase 确实少于平时**，并且 04:25 / 06:55 UTC 两次检查命中**同一分段、同一 issue**才发送 Telegram。它是 GA4 聚合异常，不等于逐笔 abandoned checkout。
+- 每日漏斗只作觀察。前一天兩次檢查都出現的分段異常會在晚間日報列出。GA4 事件比值無法證明付款失敗。Shopify 真人結帳仍為主要依據。
 - 另外两步用同一套条件：`view_to_atc` / `atc_to_checkout` 要今天和平时的加购都 ≥20，而且这一步的结果（加购数 / 进结账数）确实比平时少。起因是 10/06 电脑端：13 次进结账成交 3 单，平时 5 次成交 3 单——比例「掉了一半」，一单没少，却响了红色。回放 09-03 到 10-06 全部 18 次标记，剩 10 次；拿掉的 8 次全是电脑端或平板，大分组的五次付款率下滑（含 09-14 洗衣类 9 单对平时 42.5、09-15 新加坡 1 单对 10.5）全部照报。代价：电脑端和平板平时一天不到 10 次进结账，它们的付款率基本不再由这条规则判断。
 
 ### 订单心跳（平台推送）
@@ -196,7 +196,7 @@ Content-Type: application/json
 
 HTTP 429 是 Shopify 在限流探测自己，不是店铺故障（和 Layer 1 的处理一致）。探测会退避重试（Retry-After 优先，否则 5s/10s），仍被限流就在讯息里标 🚫 并写明「限流的是监控，不是店铺」，结论绝不会因此说店铺坏了，快照比对也会跳过这一笔。GitHub runner 的出口 IP 是共享的，2026-09-15 14:04 UTC 的首次快照 8 个商品被限流 7 个，同样的探测从家用 IP 全部通过；因此每个商品之间留白（告警时 4 秒，每日快照 20 秒）。
 
-🔎 会响铃，和它跟随的业务告警一样：这条才是告诉你「去哪里看」的讯息，查不到原因时更要讲出来，否则你无法分辨是没查还是查了没事。每次事故最多一条（只在首次告警后触发，重报时不再发）。探测自身失败（超时、店铺连不上）只写 `alert_log` 的 `investigation_failed`，不进群。
+🔎 補充資料使用靜音。排查失敗只記錄在 D1。
 
 每日快照：`monitor-alerts.yml` 的 `daily-primary`（Dispatcher 04:25 UTC 后派发）跑 `node scripts/investigator.mjs snapshot`，对象是 GA4 付费流量落地的商品 + `fixtures` 里的促销/赠品/bundle/普通商品，存 D1 `state` 的 `<site>:probe:snapshot:latest`（上一份滚到 `:previous`）。设定在 `config/alerts-config.json` 的 `investigator`（`mode: off` 关闭）。探测失败只写 `alert_log` 的 `investigation_failed`，不进群。
 
@@ -204,12 +204,7 @@ HTTP 429 是 Shopify 在限流探测自己，不是店铺故障（和 Layer 1 �
 
 Phase 5 的購物、運費、成交及監控資料通知按[通知分級](docs/PHASE4-PREVIEW.md#店主會知道什麼)處理。緊急通知響鈴，待核對、恢復和營運日報靜音。專用告警仍由各自的發送程式決定是否響鈴。
 
-Workflow 失败通知、Dispatcher 失败通知 |
-| 调查员 🔎（跟在业务告警后面） | — |
-
-原因：只要杂讯和真事在手机上长得一样，剩下的杂讯就会持续消耗对这个群的信任；让「响」稀有而且只对应真事。
-
-Workflow 失败通知（`scripts/workflow-failure-notify.mjs`）只在同一 workflow 文件**连续第二次**失败时才发（查 GitHub Actions 最近的 completed run；查不到时照发）。单次瞬时错误（如 2026-09-14 01:45 UTC 的一次 `ECONNRESET`）由 Dispatcher 的 back-off 补跑吸收。Layer 2 一天一次，设 `MONITOR_NOTIFY_MIN_CONSECUTIVE=1` 每次都发。Layer 4 的 `daily-primary`、`daily-confirm`、`evening-summary` 也一样第一次失败就发：它们跟每 30 分钟的 realtime 共用同一个 workflow 文件，中间的 realtime 成功会把「连续」清零，所以以前永远凑不到第二次——22:00 总结 2026-10-04 到 10-14 每晚都失败，没有一条通知。
+GA4 例行工作缺報由 Worker 集中判斷。單次排程失敗保留在執行紀錄。Dispatcher 每五分鐘獨立核對正式發送、佇列及日報回執，GitHub 自檢也會在通知異常時失敗。流程見[回執與發送自檢](docs/PHASE4-PREVIEW.md#回執與發送自檢)。
 
 ## Heartbeat 与自监控
 

@@ -106,28 +106,28 @@ export async function watchBatch(handles, options, excluded, inspect) {
    are all absence of evidence. */
 export function judgeProbe(probe) {
   const reasons = [];
-  if (!probe) return { status: UNMEASURED, reasons: ['没有探测结果'] };
-  if (probe.rateLimited) return { status: UNMEASURED, reasons: ['被 Shopify 限流（429），这次测不准'] };
-  if (probe.error) return { status: UNMEASURED, reasons: [`探测出错：${probe.error}`] };
+  if (!probe) return { status: UNMEASURED, reasons: ['沒有探測結果'] };
+  if (probe.rateLimited) return { status: UNMEASURED, reasons: ['被 Shopify 限流（429），這次測不準'] };
+  if (probe.error) return { status: UNMEASURED, reasons: [`探測出錯：${probe.error}`] };
 
-  if (probe.add && probe.add.ok === false) return { status: BROKEN, reasons: [`加购失败（${probe.add.error || probe.add.status}）`] };
-  if (probe.add && probe.add.status && probe.add.status >= 400) return { status: BROKEN, reasons: [`加购失败（HTTP ${probe.add.status}）`] };
-  if (!probe.add) return { status: UNMEASURED, reasons: ['没走到加购'] };
-  if (!probe.cart) return { status: UNMEASURED, reasons: ['读不到购物车'] };
-  if (Number(probe.cart.itemCount) < 1) return { status: BROKEN, reasons: ['加购之后购物车还是空的'] };
+  if (probe.add && probe.add.ok === false) return { status: BROKEN, reasons: [`加購失敗（${probe.add.error || probe.add.status}）`] };
+  if (probe.add && probe.add.status && probe.add.status >= 400) return { status: BROKEN, reasons: [`加購失敗（HTTP ${probe.add.status}）`] };
+  if (!probe.add) return { status: UNMEASURED, reasons: ['沒走到加購'] };
+  if (!probe.cart) return { status: UNMEASURED, reasons: ['讀不到購物車'] };
+  if (Number(probe.cart.itemCount) < 1) return { status: BROKEN, reasons: ['加購之後購物車還是空的'] };
 
   // A quote that is still being calculated is slow, not broken.
-  if (probe.ratesStatus === 202) return { status: UNMEASURED, reasons: ['运费还在计算，这次没等到'] };
+  if (probe.ratesStatus === 202) return { status: UNMEASURED, reasons: ['運費還在計算，這次沒等到'] };
   if (probe.ratesStatus !== 200) {
-    return { status: BROKEN, reasons: [`拿不到运费（HTTP ${probe.ratesStatus ?? '无回应'}${probe.ratesError ? `：${probe.ratesError}` : ''}）`] };
+    return { status: BROKEN, reasons: [`拿不到運費（HTTP ${probe.ratesStatus ?? '無回應'}${probe.ratesError ? `：${probe.ratesError}` : ''}）`] };
   }
-  if (!Array.isArray(probe.rates)) return { status: UNMEASURED, reasons: ['运费回应不是列表'] };
+  if (!Array.isArray(probe.rates)) return { status: UNMEASURED, reasons: ['運費回應不是列表'] };
   if (probe.rates.length === 0) {
     // The 9/15 shape: the cart is fine and the quote succeeded, it just has
     // nothing in it. A shopper here cannot choose a shipping method, so they
     // cannot check out, so this is a broken store even though every request
     // returned 200.
-    return { status: BROKEN, reasons: ['运费查询成功但一个运送方式都没有 → 这个购物车结不了账'] };
+    return { status: BROKEN, reasons: ['運費查詢成功但一個運送方式都沒有 → 這個購物車結不了帳'] };
   }
   return { status: OK, reasons };
 }
@@ -214,31 +214,31 @@ export function nextWatchState(previous, verdict, nowMs, settings = {}) {
   };
 }
 
-const rateText = (rate) => `${rate.name} ${Number(rate.price) === 0 ? '免运' : `${rate.currency || 'MYR'} ${Number(rate.price).toFixed(2)}`}`;
+const rateText = (rate) => `${rate.name} ${Number(rate.price) === 0 ? '免運' : `${rate.currency || 'MYR'} ${Number(rate.price).toFixed(2)}`}`;
 
 /* The message says what a shopper would have hit, and names the product, so
    the first thing the owner does is open that page rather than ask which. */
 function productLine(entry) {
   const name = entry.title || entry.handle;
   if (entry.judgement.status === OK) {
-    return `✔ ${name}：正常${entry.probe?.rates?.length ? `，运费 ${entry.probe.rates.map(rateText).join('、')}` : ''}`;
+    return `✔ ${name}：正常${entry.probe?.rates?.length ? `，運費 ${entry.probe.rates.map(rateText).join('、')}` : ''}`;
   }
   const mark = entry.judgement.status === BROKEN ? '✖' : '—';
-  return `${mark} ${name}：${entry.judgement.reasons.join('；') || '没测到'}`;
+  return `${mark} ${name}：${entry.judgement.reasons.join('。') || '沒測到'}`;
 }
 
 export function watchAlert({ results, verdict, alertCount = 1, brokenSince = null, nowMs = Date.now(), siteLabel = '', runUrl = '' }) {
   const minutes = brokenSince ? Math.round((nowMs - Date.parse(brokenSince)) / 60_000) : null;
   return buildAlert({
     level: 'act',
-    title: alertCount > 1 ? `仍然结不了账（第 ${alertCount} 次提醒）` : '机器人加购后结不了账',
+    title: alertCount > 1 ? `仍然結不了帳（第 ${alertCount} 次提醒）` : '機器人加購後結不了帳',
     site: siteLabel,
     store: STORE.broken,
     lines: [
-      `${Number.isFinite(minutes) && minutes > 0 ? `已持续约 ${minutes} 分钟。` : ''}机器人真的走了一遍「加入购物车 → 查运费」，走不下去：`,
+      `${Number.isFinite(minutes) && minutes > 0 ? `已持續約 ${minutes} 分鐘。` : ''}機器人真的走了一遍「加入購物車 → 查運費」，走不下去：`,
       ...results.map(productLine),
-      verdict.status === BROKEN ? '请先查运费区域与免运门槛、结账设置、库存，以及主题或 app 最近有没有更新。' : '',
-      '（机器人只加购和查运费，不会打开结账页或付款。）',
+      verdict.status === BROKEN ? '請先查運費區域與免運門檻、結帳設定、庫存，以及主題或 app 最近有沒有更新。' : '',
+      '（機器人只加購和查運費，不會打開結帳頁或付款。）',
     ],
     atMs: nowMs,
     details: [`watch verdict=${verdict.status} measured=${verdict.measured ?? ''} broken=${verdict.broken ?? ''}`],
@@ -254,11 +254,11 @@ export function watchRecoveryAlert({ results, brokenSince, nowMs = Date.now(), s
   const minutes = brokenSince ? Math.round((nowMs - Date.parse(brokenSince)) / 60_000) : null;
   return buildAlert({
     level: 'ok',
-    title: '机器人又能结账了',
+    title: '機器人又能結帳了',
     site: siteLabel,
     store: STORE.fine,
     lines: [
-      Number.isFinite(minutes) && minutes > 0 ? `坏了约 ${minutes} 分钟。` : '',
+      Number.isFinite(minutes) && minutes > 0 ? `壞了約 ${minutes} 分鐘。` : '',
       ...results.filter((entry) => entry.judgement.status === OK).slice(0, 3).map(productLine),
     ],
     atMs: nowMs,

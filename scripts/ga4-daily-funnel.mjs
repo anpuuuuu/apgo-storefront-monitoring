@@ -168,6 +168,13 @@ function anomaliesFor(label, current, baseline) {
 const candidateKey = `ga4:daily:candidate:${targetDate}`;
 const confirmedKey = `ga4:daily:confirmed:${targetDate}`;
 const rerunMs = Number(config.ga4.daily.rerun_after_hours || 12) * 3_600_000;
+// A late GitHub cron can cross MY midnight and ask for today's confirmation
+// before today's primary exists. The normal dispatcher still owns that slot.
+if (stage === 'confirm' && process.env.GITHUB_EVENT_NAME === 'schedule'
+    && !await getState(candidateKey) && (Date.now()+8*3600000)%86400000 < 14*3600000+55*60000) {
+  console.log('Waiting for the scheduled GA4 primary');
+  process.exit(0);
+}
 const priorStage = await getState(stage === 'primary' ? candidateKey : confirmedKey);
 if (isDailyStageFresh(priorStage, stage, targetDate, Date.now(), rerunMs) && process.env.DAILY_FORCE !== 'true') {
   await heartbeat('layer4', { kind: 'daily-skip', stage, mode, targetDate, priorGeneratedAt: priorStage.generatedAt });
@@ -322,6 +329,7 @@ if (stage === 'primary') {
     generatedAt: summary.generatedAt,
     targetDate,
     stage,
+    checkoutSegments: persistent.filter(row=>row.issues.includes('checkout_to_purchase')).length,
     persistentCount: persistent.length,
     armedPersistentCount: split.armed.length,
     persistentDataQualityCount: summary.persistentDataQualityIssues.length,

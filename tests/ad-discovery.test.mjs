@@ -55,7 +55,7 @@ test('retired products leave the browser plan, while only post-retirement paid t
   assert.deepEqual({ sessions: retired[0].sessions, addToCarts: retired[0].addToCarts, checkouts: retired[0].checkouts }, {
     sessions: 2, addToCarts: 1, checkouts: 0,
   });
-  assert.match(formatRetiredLandingAlert(retired, 'APGO MY'), /不会加入浏览器故障批次/);
+  assert.match(formatRetiredLandingAlert(retired, 'APGO MY'), /不會加入瀏覽器故障批次/);
 });
 
 test('paid targets merge UTM variants, reject organic and rank commerce activity first', () => {

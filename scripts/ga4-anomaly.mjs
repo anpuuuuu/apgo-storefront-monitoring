@@ -179,8 +179,8 @@ async function screensEvidence(eventName, window) {
   const report = await screens.get(window.key);
   if (report?.error) return '';
   const top = topScreensForEvent(report, eventName);
-  const what = eventName === 'add_to_cart' ? '加入购物车' : '看商品';
-  return top.length ? `${what}主要来自：${top.map((row) => `${row.screen}（${row.count}）`).join('、')}` : '';
+  const what = eventName === 'add_to_cart' ? '加入購物車' : '看商品';
+  return top.length ? `${what}主要來自：${top.map((row) => `${row.screen}（${row.count}）`).join('、')}` : '';
 }
 
 // A batch walks rules in memory. Only the latest settled slot can notify.
@@ -454,7 +454,7 @@ if (!stalled && newestMissing && storefrontHealthy && !emptyState.notified
     metrics: [{ name: 'eventCount' }],
     dimensionFilter: { filter: { fieldName: 'eventName', stringFilter: { value: 'page_view' } } },
   }).then((report) => Number(report.rows?.[0]?.metricValues?.[0]?.value || 0)).catch(() => null);
-  await telegram(emptyWindowAlert({
+  if (!await delegatedNotifications()) await telegram(emptyWindowAlert({
     site: site.alertLabel || site.name || site.id, consecutive, window,
     baselinePageView: baseline.page_view, currentPageView: current.page_view, realtimePageView,
     runUrl: process.env.RUN_URL || '',

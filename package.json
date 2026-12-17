@@ -11,7 +11,7 @@
     "test:cart-failures": "node tests/local-cart-failure-smoke.mjs",
     "test:layer3": "node --test tests/layer3-alerts.test.mjs",
     "test:checkout-replay": "node --test tests/checkout-completion-replay.test.mjs tests/checkout-detection-audit.test.mjs",
-    "test:phase4": "node --test tests/phase4-preview.test.mjs tests/phase5-rollout.test.mjs tests/telegram-runtime.test.mjs",
+    "test:phase4": "node --test tests/phase4-preview.test.mjs tests/phase5-rollout.test.mjs tests/telegram-runtime.test.mjs tests/telegram-operations.test.mjs",
     "test:phase3": "node --test tests/phase3-drills.test.mjs",
     "drill:phase3": "node scripts/phase3/run.mjs",
     "drill:mobile": "node scripts/phase3/mobile.mjs",

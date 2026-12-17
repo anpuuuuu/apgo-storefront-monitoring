@@ -6,6 +6,9 @@ import { decisions, signals } from './phase4-policy.mjs';
 import { dailyReport } from './phase4-report.mjs';
 import { keyDay, snapshot } from './phase4-preview.mjs';
 
+import { postMessage } from '../telegram-transport.mjs';
+export { postMessage };
+
 const checkpoint = 'apgo-my:phase5:delivery';
 const modeKey = 'apgo-my:phase5:owner';
 const dailyKey = day => 'apgo-my:report:evening:' + day.replaceAll('-','');
@@ -17,41 +20,17 @@ export async function deliveryOwner(env) {
   return route?.owner === 'phase5';
 }
 
-// Only a positive Bot API acknowledgement is a receipt. Do not replay an
-// uncertain timeout: the server may already have delivered that message.
-export async function postMessage(env, job, send = fetch) {
-  let response;
-  try {
-    response = await send('https://api.telegram.org/bot' + env.TELEGRAM_BOT_TOKEN + '/sendMessage', {
-      // Workers only accepts manual or follow. Keep the bot token and
-      // message on this origin. A redirect cannot acknowledge delivery.
-      method:'POST', redirect:'manual', signal:AbortSignal.timeout(8_000),
-      headers:{'content-type':'application/json'},
-      body:JSON.stringify({chat_id:env.TELEGRAM_CHAT_ID,text:job.text.slice(0,3900),
-        disable_notification:job.silent,disable_web_page_preview:true}),
-    });
-  } catch { return { status:'uncertain' }; }
-  if (response.status >= 300 && response.status < 400) return {status:'uncertain'};
-  const body = await response.json().catch(()=>null);
-  if (response.ok && body?.ok === true && Number.isSafeInteger(body.result?.message_id) && body.result.message_id > 0)
-    return {status:'sent',id:body.result.message_id,chatId:body.result.chat?.id};
-  if (response.status === 429 || body?.error_code === 429)
-    return {status:'retry',delay:Math.max(0,Number(body?.parameters?.retry_after)||0)*1000};
-  if (response.status >= 500 && body?.ok === false) return {status:'retry'};
-  return {status:response.status >= 400 && response.status < 500 ? 'rejected' : 'uncertain'};
-}
-
 function relevant(job, state, day, now) {
   if (now - job.at > 60*minute) return false;
   if (job.type === 'daily') return job.day === day;
   const incident = state.open[job.group];
   if (job.type === 'recovery') return !incident;
   return incident?.since === job.since && !incident.pending
-    && (!job.silent || !incident.urgent);
+    && (job.revision || 0) === (incident.revision || 0);
 }
 
 function archive(state, job, status, now, receipt) {
-  state.history.push({key:job.key,status,at:now,attempts:job.attempts,receipt});
+  state.history.push({key:job.key,status,at:now,attempts:job.attempts,receipt,urgent:job.silent===false});
   state.history = state.history.slice(-40);
 }
 
@@ -82,7 +61,7 @@ export async function deliver(env, now, send = fetch, read = snapshot) {
     else state.jobs.push(job);
   }
   for (const e of events) {
-    const key = [e.group,e.since ?? e.day,e.type].join('/');
+    const key = [e.group,e.since ?? e.day,e.type].join('/') + (e.type === 'update' ? '/' + e.revision : '');
     if (!state.history.some(t=>t.key===key) && !state.jobs.some(j=>j.key===key))
       state.jobs.push({...e,key,at:now,due:now,attempts:0});
   }
@@ -118,9 +97,10 @@ export async function deliver(env, now, send = fetch, read = snapshot) {
       state.jobs=state.jobs.filter(j=>j!==job);
       if (status==='sent' && job.type==='daily') {
         await db.prepare('INSERT OR IGNORE INTO state(key,value) VALUES (?1,?2)')
-          .bind(dailyKey(day),JSON.stringify({sentAt:new Date(now).toISOString(),owner:'phase5'})).run();
+          .bind(dailyKey(day),JSON.stringify({sentAt:new Date(now).toISOString(),owner:'phase5',receipt:result.id})).run();
       } else if (status==='sent' && state.open[job.group]?.since===job.since && job.type!=='recovery') {
         state.open[job.group].delivered=true;
+        state.open[job.group].acknowledged=[...new Set([...(state.open[job.group].acknowledged||[]),...(job.affected||[])])];
       } else if (status!=='sent') {
         console.error(JSON.stringify({event:'phase5_delivery_failed',kind:job.type,status}));
       }

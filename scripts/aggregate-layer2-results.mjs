@@ -73,7 +73,9 @@ const challengeOnly = !planningFailed
 // A blocked synthetic runner is monitoring degradation, not evidence that
 // shoppers are down. Keep the workflow/heartbeat red, but page at most on the
 // daily full run. Mixed or real storefront failures still notify immediately.
-const notify = status === 'failed' && (!challengeOnly || cadence === 'daily');
+const limitedOnly = !planningFailed && !missing.length && failed.length > 0
+  && failed.every(row=>row.classification==='MONITOR_RATE_LIMIT');
+const notify = status === 'failed' && !limitedOnly && (!challengeOnly || cadence === 'daily');
 const alertTitle = cancelled
   ? 'APGO Layer 2 run was superseded'
   : planningFailed

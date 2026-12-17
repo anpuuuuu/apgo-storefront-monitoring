@@ -5,7 +5,7 @@
 
    2026-10-06 the owner said he could no longer understand the notifications.
    Counting them showed why: about thirty kinds, a third in English, Layer 1
-   named "[Layer 1]" in some and "[第1层·拨测]" in others, red meaning "the site
+   named "[Layer 1]" in some and "[第1層·撥測]" in others, red meaning "the site
    may be down" in one and "the monitor's clock is late" in another, raw test
    output with terminal colour codes pasted in, and times in UTC with
    milliseconds. They had been added one at a time by different people, each
@@ -16,32 +16,28 @@
    right, and do I need to do anything — and only then says what happened.
    Technical detail is kept, but last, for whoever has to debug it.
 
-     🔴 act      要你马上处理   the phone rings
+     🔴 act      要你馬上處理   the phone rings
      🟡 watch    有空看一下     silent
-     ⚪ ignore   不用处理       silent
-     ✅ ok       恢复了         silent
+     ⚪ ignore   不用處理       silent
+     ✅ ok       恢復了         silent
 
    Colour carries exactly one meaning, and so does the phone ringing: it rings
-   only when something needs a person now. A broken monitor is not a broken
-   store, so problems with the monitoring itself are never red. */
+   only when something needs a person now. Routine delays stay silent.
+   The independent delivery watchdog handles sustained outages. */
 
 const LEVELS = {
-  act: { icon: '🔴', action: '要你马上处理', silent: false },
+  act: { icon: '🔴', action: '要你馬上處理', silent: false },
   watch: { icon: '🟡', action: '有空看一下', silent: true },
-  ignore: { icon: '⚪', action: '不用处理', silent: true },
-  ok: { icon: '✅', action: '不用处理', silent: true },
-  /* The one exception, and deliberately not a colour: the investigator's
-     findings arrive as the second half of a red alert, and the owner asked
-     on 2026-09-15 for them to ring too. Giving it 🔴 would make one incident
-     look like two. */
-  followup: { icon: '🔎', action: '接着上一条看', silent: false },
+  ignore: { icon: '⚪', action: '不用處理', silent: true },
+  ok: { icon: '✅', action: '不用處理', silent: true },
+  followup: { icon: '🔎', action: '補充資料', silent: true },
 };
 
 export const STORE = {
-  fine: '店铺正常',
-  maybe: '店铺可能有问题',
-  broken: '店铺有问题',
-  unknown: '店铺状况暂时看不到',
+  fine: '店鋪正常',
+  maybe: '店鋪可能有問題',
+  broken: '店鋪有問題',
+  unknown: '店鋪狀況暫時看不到',
 };
 
 const DEFAULT_TIME_ZONE = 'Asia/Kuala_Lumpur';
@@ -58,14 +54,14 @@ export function localTime(ms, timeZone = DEFAULT_TIME_ZONE) {
   return `${get('month')}/${get('day')} ${get('hour')}:${get('minute')}`;
 }
 
-/* "3 小时 10 分" / "45 分钟". */
+/* "3 小時 10 分" / "45 分鐘". */
 export function duration(ms) {
   const minutes = Math.max(0, Math.round(Number(ms) / 60_000));
   if (!Number.isFinite(minutes)) return '';
-  if (minutes < 60) return `${minutes} 分钟`;
+  if (minutes < 60) return `${minutes} 分鐘`;
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
-  return rest ? `${hours} 小时 ${rest} 分` : `${hours} 小时`;
+  return rest ? `${hours} 小時 ${rest} 分` : `${hours} 小時`;
 }
 
 /* Strip terminal colour codes, with or without the escape byte that usually
@@ -100,8 +96,7 @@ const DETAILS_BUDGET = 1_400;
    detailsBudget  characters allowed for details; the browser-error digest
              needs more than most, since its details are the whole payload
              for whoever debugs it
-   silent    override the level's ringing — reserved for the investigator,
-             which the owner asked to ring as the second half of a red alert */
+   silent    optional override for individual senders */
 export function buildAlert({
   level,
   title,
@@ -124,7 +119,7 @@ export function buildAlert({
   out.push(`${site ? `${site} · ` : ''}${store}｜${action || spec.action}`);
   for (const line of lines.filter(Boolean)) out.push(plain(line, 400));
   const when = localTime(atMs, timeZone);
-  if (when) out.push(`时间 ${when}`);
+  if (when) out.push(`時間 ${when}`);
 
   const technical = [];
   let budget = Math.min(Number(detailsBudget) || DETAILS_BUDGET, 3_000);
@@ -135,7 +130,7 @@ export function buildAlert({
     budget -= cleaned.length;
   }
   if (technical.length || link) {
-    out.push('—— 技术细节 ——');
+    out.push('—— 技術細節 ——');
     out.push(...technical);
     if (link) out.push(String(link));
   }

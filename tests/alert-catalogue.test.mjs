@@ -50,7 +50,7 @@ const CATALOGUE = {
   'post-deploy not checked': postDeployFailureAlert({ label: 'APGO MY' }, 'delivery-1', new Error('HTTP 500'), NOW),
   'scheduler tick failed': tickFailureAlert(new Error('GitHub workflow dispatch HTTP 500'), NOW),
   ...Object.fromEntries(Object.keys(RULE_COPY).flatMap((rule) => [
-    [`business ${rule}`, businessAlert({ rule, site: 'APGO MY', nowMs: NOW, window: WINDOW, detail: { current: { add_to_cart: 0 }, baseline: { add_to_cart: 12.5 } }, screensLine: '加入购物车主要来自：Pocket（12）', probeLine: '🤖 结账探测：覆盖该时段跑了 3 次，全部成功加购并拿到运费', runUrl: 'https://x/run' })],
+    [`business ${rule}`, businessAlert({ rule, site: 'APGO MY', nowMs: NOW, window: WINDOW, detail: { current: { add_to_cart: 0 }, baseline: { add_to_cart: 12.5 } }, screensLine: '加入購物車主要來自：Pocket（12）', probeLine: '🤖 結帳探測：覆蓋該時段跑了 3 次，全部成功加購並拿到運費', runUrl: 'https://x/run' })],
     [`business ${rule} ongoing`, businessAlert({ rule, site: 'APGO MY', alertCount: 3, abnormalSince: new Date(NOW - 2 * 3_600_000).toISOString(), nowMs: NOW, window: WINDOW, detail: { current: { begin_checkout: 0 }, baseline: { begin_checkout: 3 } } })],
     [`business ${rule} recovered`, businessRecoveryAlert({ rule, site: 'APGO MY', lastedMs: 5_400_000, nowMs: NOW, detail: { current: { add_to_cart: 14 } } })],
   ])),
@@ -60,9 +60,9 @@ const CATALOGUE = {
   'daily payment drop': dailyFunnelAlert({ site: 'APGO MY', targetDate: '20261005', armed: [{ label: 'all', issues: ['checkout_to_purchase'] }], nowMs: NOW }),
   'daily mixed drop': dailyFunnelAlert({ site: 'APGO MY', targetDate: '20261005', armed: [{ label: 'device:mobile', issues: ['view_to_atc', 'atc_to_checkout'] }], nowMs: NOW }),
   'daily data quality': dailyQualityAlert({ site: 'APGO MY', targetDate: '2026-10-05', issues: [{ code: 'PURCHASE_REVENUE_MISSING', message: '40 transactions, zero revenue' }], nowMs: NOW }),
-  'investigation found': investigationAlert({ ruleLabel: '有人加购，但没人进结账', address: { zip: '86900' }, results: [{ handle: 'p', title: 'P', count: 7, probe: { ...okProbe, rates: [] }, changes: [], hadSnapshot: true }], snapshotTakenAt: '2026-10-05T04:25:00Z', siteLabel: 'APGO MY', nowMs: NOW }),
-  'investigation empty': investigationAlert({ ruleLabel: '加入购物车突然没了', address: { zip: '86900' }, results: [], unmatched: [], siteLabel: 'APGO MY', nowMs: NOW }),
-  'watch broken': watchAlert({ results: [{ handle: 'p', title: 'P', probe: { ...okProbe, rates: [] }, judgement: { status: 'broken', reasons: ['运费查询成功但一个运送方式都没有 → 这个购物车结不了账'] } }], verdict: { status: 'broken', measured: 1, broken: 1 }, brokenSince: new Date(NOW - 40 * 60_000).toISOString(), nowMs: NOW, siteLabel: 'APGO MY' }),
+  'investigation found': investigationAlert({ ruleLabel: '有人加購，但沒人進結帳', address: { zip: '86900' }, results: [{ handle: 'p', title: 'P', count: 7, probe: { ...okProbe, rates: [] }, changes: [], hadSnapshot: true }], snapshotTakenAt: '2026-10-05T04:25:00Z', siteLabel: 'APGO MY', nowMs: NOW }),
+  'investigation empty': investigationAlert({ ruleLabel: '加入購物車突然沒了', address: { zip: '86900' }, results: [], unmatched: [], siteLabel: 'APGO MY', nowMs: NOW }),
+  'watch broken': watchAlert({ results: [{ handle: 'p', title: 'P', probe: { ...okProbe, rates: [] }, judgement: { status: 'broken', reasons: ['運費查詢成功但一個運送方式都沒有 → 這個購物車結不了帳'] } }], verdict: { status: 'broken', measured: 1, broken: 1 }, brokenSince: new Date(NOW - 40 * 60_000).toISOString(), nowMs: NOW, siteLabel: 'APGO MY' }),
   'watch recovered': watchRecoveryAlert({ results: [{ handle: 'p', title: 'P', probe: okProbe, judgement: { status: 'ok', reasons: [] } }], brokenSince: new Date(NOW - 60 * 60_000).toISOString(), nowMs: NOW, siteLabel: 'APGO MY' }),
   'evening clean': eveningSummaryAlert({ label: 'APGO MY', reportDate: '20261005', cutoffLabel: '20:00', counts: { begin_checkout: 120, purchase: 85 }, orders: { count: 58, lastAt: NOW - 3_600_000 }, health: { monitoringOperational: true, checksPassing: true, layers: [] }, completionState: { active: false }, abandoned: { status: 'ok', count: 12, precision: 'EXACT' }, layer1Probes: { homepage: { samples: 288, successes: 288, throttles: 0 } }, timeZone: 'Asia/Kuala_Lumpur', nowMs: NOW }),
   'evening with issues': eveningSummaryAlert({ label: 'APGO MY', reportDate: '20261005', cutoffLabel: '20:00', counts: { begin_checkout: 0, purchase: 0 }, orders: { count: 0, lastAt: null }, health: { monitoringOperational: false, checksPassing: false, layers: [{ layer: 'layer2', status: 'failed', ageSeconds: 600 }, { layer: 'watch', status: 'delayed', ageSeconds: 6000 }] }, completionState: { active: true }, abandoned: { status: 'error' }, layer1Probes: null, timeZone: 'Asia/Kuala_Lumpur', nowMs: NOW }),
@@ -81,10 +81,10 @@ const CATALOGUE = {
 };
 
 const ICONS = ['🔴', '🟡', '⚪', '✅', '🔎'];
-const RINGS = new Set(['🔴', '🔎']);
+const RINGS = new Set(['🔴']);
 /* The old notifications, which the owner could not read. None of these may
    come back in the part of a message written for him. */
-const OLD_VOICE = /\[Layer|\[第[1-4]层|Monitoring (Health|Delayed|Recovery)|Scheduler tick|\[Dispatcher\]|Browser Error Digest|daily funnel alert|data quality alert|heartbeat (is|resumed)|has recovered|consecutive probes|\[结账探测\]|当前: \{/;
+const OLD_VOICE = /\[Layer|\[第[1-4]層|Monitoring (Health|Delayed|Recovery)|Scheduler tick|\[Dispatcher\]|Browser Error Digest|daily funnel alert|data quality alert|heartbeat (is|resumed)|has recovered|consecutive probes|\[結帳探測\]|當前: \{/;
 
 for (const [name, alert] of Object.entries(CATALOGUE)) {
   test(`notification reads as written for the owner: ${name}`, () => {
@@ -95,8 +95,8 @@ for (const [name, alert] of Object.entries(CATALOGUE)) {
     // Line two answers the owner's two questions: is the store all right, and
     // does he need to do anything.
     assert.match(lines[1], /^.+｜.+$/, `second line: ${lines[1]}`);
-    assert.match(alert.text, /\n时间 \d\d\/\d\d \d\d:\d\d/, 'local time, short');
-    const ownerPart = alert.text.split('—— 技术细节 ——')[0];
+    assert.match(alert.text, /\n時間 \d\d\/\d\d \d\d:\d\d/, 'local time, short');
+    const ownerPart = alert.text.split('—— 技術細節 ——')[0];
     assert.doesNotMatch(ownerPart, OLD_VOICE, 'no old jargon in the owner part');
     assert.doesNotMatch(alert.text, /\u001b|\[\d{1,2}m/, 'no terminal colour codes');
     assert.doesNotMatch(alert.text, /\*\*/, 'no markdown: Telegram shows it as literal asterisks');
@@ -109,15 +109,7 @@ for (const [name, alert] of Object.entries(CATALOGUE)) {
 test('only things that need a person now are red', () => {
   const red = Object.entries(CATALOGUE).filter(([, alert]) => alert.text.startsWith('🔴')).map(([name]) => name).sort();
   assert.deepEqual(red, [
-    'business add_to_cart_zero',
-    'business add_to_cart_zero ongoing',
-    'business begin_checkout_zero',
-    'business begin_checkout_zero ongoing',
-    'business checkout_completion_drop',
-    'business checkout_completion_drop ongoing',
     'critical cart error',
-    'daily mixed drop',
-    'daily payment drop',
     'layer1 cart down',
     'layer1 down',
     'no orders',
@@ -158,7 +150,7 @@ test('one GitHub outage is two silent messages, not seven', () => {
   assert.deepEqual(events.map((entry) => entry.event), ['open', 'close']);
   assert.ok(events.every((entry) => entry.alert.silent));
   // The recovery names everything that stopped, not just the last layer back.
-  assert.match(events[1].alert.text, /结账探测、业务指标恢复回报/);
+  assert.match(events[1].alert.text, /結帳探測、業務指標恢復回報/);
 });
 
 test('an outage that lasts escalates once, to yellow, still silent', () => {
@@ -190,15 +182,15 @@ test('workflow failures during a GitHub Actions incident stay quiet', () => {
 
 test('time is the store time zone, short', () => {
   assert.equal(localTime(Date.parse('2026-10-05T19:11:26.064Z')), '10/06 03:11');
-  assert.equal(duration(3 * 3_600_000 + 9 * 60_000), '3 小时 9 分');
-  assert.equal(duration(45 * 60_000), '45 分钟');
-  assert.equal(duration(7 * 3_600_000), '7 小时');
+  assert.equal(duration(3 * 3_600_000 + 9 * 60_000), '3 小時 9 分');
+  assert.equal(duration(45 * 60_000), '45 分鐘');
+  assert.equal(duration(7 * 3_600_000), '7 小時');
 });
 
 test('terminal colour codes are removed whether or not the escape byte survived', () => {
   assert.equal(plain('Error: \u001b[2mexpect(\u001b[22m \u001b[31mlocator\u001b[39m [2m).toBeVisible'), 'Error: expect( locator ).toBeVisible');
   // Indentation survives; it groups an item's details under it.
-  assert.equal(plain('   运费：MYR 2.90'), '   运费：MYR 2.90');
+  assert.equal(plain('   運費：MYR 2.90'), '   運費：MYR 2.90');
   assert.equal(plain('a\nb'), 'a b', 'one line stays one line');
 });
 
@@ -208,8 +200,8 @@ test('an unknown level is refused rather than sent unformatted', () => {
 });
 
 test('long technical detail is trimmed, never the owner part', () => {
-  const alert = buildAlert({ level: 'watch', title: '测试', lines: ['给老板看的一句话'], details: Array.from({ length: 50 }, (_, i) => `detail line ${i} ${'x'.repeat(100)}`) });
-  assert.match(alert.text, /给老板看的一句话/);
+  const alert = buildAlert({ level: 'watch', title: '測試', lines: ['給老板看的一句話'], details: Array.from({ length: 50 }, (_, i) => `detail line ${i} ${'x'.repeat(100)}`) });
+  assert.match(alert.text, /給老板看的一句話/);
   assert.match(alert.text, /…/);
   assert.ok(alert.text.length < 2_000);
 });
